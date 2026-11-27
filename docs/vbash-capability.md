@@ -75,7 +75,7 @@ tool, err := shell.New(shell.Config{
 | **`cd`** | `cd`（回家）、`cd -`（并打印目标）、`-L`/`-P`、维护 `PWD`/`OLDPWD` |
 | **`read`** | `-r`、多变量切分（末变量吃剩余）、缺省 `REPLY`、EOF 返回 1、`while read` 惯用法 |
 | **外部程序** | `$PATH` 查找、`argv[0]` 原样传递、cwd 与导出环境继承、退出码透传、信号退出复刻 `Killed  cmd` 文案、126/127 语义 |
-| **错误口径** | 语法错误/命令不存在/`Is a directory`/heredoc 告警等 stderr 逐字节对齐 bash；shell 名前缀可注入 |
+| **错误口径** | 语法错误/命令不存在/`Is a directory`/heredoc 告警等 stderr **文案对齐 C locale 下的 bash**（`LANG=C`/`LC_ALL=C`，无 gettext 翻译）；shell 名前缀可注入。非 C locale 下 bash 会本地化，差异记录在 §3.3 |
 
 ### 3.2 明确不支持（报错，不回落）
 
@@ -121,6 +121,7 @@ tool, err := shell.New(shell.Config{
 | `command -V`/`-v` 的 PATH 命中路径 | 每次都新鲜查找 | 读 shell 的 hash 表：程序被删/移走后仍报**陈旧**路径直到 `hash -r`（vbash 不复刻这个实现细节） |
 | `command -p` 用的默认 PATH | `plat.DefaultPath`（posix 为 `/usr/local/bin:/usr/bin:/bin`） | 读 `getconf PATH`（本机为 `/bin:/usr/bin`），故同一程序可能解析出不同绝对路径 |
 | `command -v` 的 shell 名前缀诊断 | `<ShellName>: line N: command: X: not found` | 前缀为调用时的 `$0`，两者形态可能不同（`/bin/bash` vs `bash`） |
+| stderr 诊断文案 | 一律英文 + `line N`（`bash: line 1: f: No such file or directory`），不随 locale 变化 | 跟随 locale：本机 `LANG=zh_CN.UTF-8` 下为 `bash: 行 1: f: 没有那个文件或目录`；`LANG=C` 下与 vbash 同为英文 + `line N`。**只影响回显文案与 golden 录制口径，不影响语义、退出码与诊断触发条件** |
 
 ### 3.3.1 heredoc 体内 `$*` 与 `$@` 同现
 
@@ -129,6 +130,16 @@ tool, err := shell.New(shell.Config{
 
 vbash **不复刻**这条：`$*` 一律按 IFS 首字符、`$@` 一律按空格。基准 `T3h/027` 按此口径录制
 （把两种形态分到两个 heredoc 里回避歧义）。真实语料里同现次数为 0，收益不足以换来实现复杂度。
+
+### 3.3.2 解析期报错（有意偏离 bash）
+
+bash 对**算术语法错误**（`echo $((1+))`）、**`${…}` 坏替换**、**heredoc 体内反引号**这类问题
+是**运行期**报错——前面的命令已经执行完了。vbash 一律在**解析期**报错：`RunScript` 先整份
+解析，失败即退出码 2，**一行都不执行**。
+
+理由：vbash 默认在 agent 回合内执行命令，「执行了一半才失败」会让 agent 去猜哪些副作用
+已生效；解析期报错保证零副作用、可安全重试。代价是与 bash 的报错时机不同，脚本不能依赖
+「先执行、后报错」的顺序。
 
 ### 3.4 嵌套深度与规模上限
 

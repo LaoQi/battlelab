@@ -508,24 +508,17 @@ func (r *Runner) assign(a Assign, io *IO) (int, error) {
 }
 
 func (r *Runner) commandSubstitution(seg Segment) (string, error) {
-	if name, ok := readFileSubstitution(seg.Inner); ok {
-		return r.readFileInto(name)
+	if seg.FileSub != "" {
+		return r.readFileInto(seg.FileSub)
 	}
-	body := seg.Inner
+	// 子脚本一律在解析期备好（seg.Sub）；执行期再解析源码是不变量被破坏。
+	if seg.Sub == nil {
+		return "", runtimeErrf(seg.Pos, "内部错误：命令替换段未经解析：%s", seg.Text)
+	}
 	var out strings.Builder
 	subIO := &IO{In: r.IO.In, Out: &out, Err: r.IO.Err}
-	var list *List
-	if seg.Sub != nil {
-		list = seg.Sub
-	} else {
-		parsed, err := Parse(body)
-		if err != nil {
-			return "", err
-		}
-		list = parsed
-	}
 	sub := r.branch(r.Env.Clone(), subIO)
-	code, err := sub.runList(list, subIO)
+	code, err := sub.runList(seg.Sub, subIO)
 	if err != nil {
 		var exitReq ExitRequest
 		if !errors.As(err, &exitReq) {
@@ -579,6 +572,11 @@ func (r *Runner) reportSyntaxError(err error, src string) {
 		r.eofDiag(r.IO.Err, se.Msg)
 		return
 	}
+	// Verbatim：Msg 自带完整文案（算术/参数展开的解析期错误），不套 unexpected token 模板。
+	if se.Verbatim {
+		r.diagf(r.IO.Err, se.Pos, "%s", se.Msg)
+		return
+	}
 	token := se.Token
 	if token == "" {
 		token = se.Msg
@@ -591,21 +589,6 @@ func firstLine(src string) string {
 		return src[:i]
 	}
 	return src
-}
-
-func readFileSubstitution(body string) (string, bool) {
-	t := strings.TrimSpace(body)
-	if !strings.HasPrefix(t, "<") {
-		return "", false
-	}
-	name := strings.TrimSpace(t[1:])
-	if name == "" || strings.ContainsAny(name, "<>|&;()") {
-		return "", false
-	}
-	if strings.ContainsAny(name, "$`") {
-		return "", false
-	}
-	return name, true
 }
 
 func (r *Runner) readFileInto(name string) (string, error) {

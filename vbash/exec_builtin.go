@@ -6,16 +6,8 @@ func isExecCommand(cmd *Command) bool {
 	if len(cmd.Assigns) > 0 || len(cmd.Words) == 0 {
 		return false
 	}
-	first := cmd.Words[0]
-	if first.Quoted() || first.Text != "exec" {
-		return false
-	}
-	for _, seg := range first.Segments {
-		if seg.Kind != SegLiteral || seg.Mode != ModeUnquoted {
-			return false
-		}
-	}
-	return true
+	name, ok := cmd.Words[0].literal()
+	return ok && name == "exec"
 }
 
 func (r *Runner) runExec(cmd *Command, io *IO) (int, error) {

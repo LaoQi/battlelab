@@ -1,3 +1,66 @@
+## 2026-11-27 refactor(vbash): 解析/求值分层收口（第 2–5 步，执行期不再解析源码）
+
+继续上一条：把 `$(( … ))` 之外的三处「执行期解析」一并搬到 `Parse`——`${…}` 的操作数、
+heredoc 体、以及 `commandSubstitution` 里对 `seg.Inner` 重新 `Parse` 的兜底。收口后**解析器是
+源码的唯一入口**：`grep newLexer(` 只剩 `parseAt`（`parser.go`）与 `RunScript`（`runner.go`）。
+
+- **`${…}` 节点化**：新增 `vbash/param_exp.go`（`paramExp{Name,Op,Pattern,Offset,Length,Pos}`、
+  `parseParamExp`、`splitSubstringArg`——引号/嵌套感知，修 `${x:$((a>b?1:2))}` 的 `:` 误切）；
+  `Segment.Param` 由解析期填好，`bracedAt`/`parseBraced` 换成只求值的 `bracedParam`，
+  `substringOp`/`subscriptValue`/`caseOp` 改收 `*Word`，15 处 `expandArbitrary` 换成 `expandSegments`
+- **heredoc 体段化**：`Heredoc.Segments` 在解析期词法化并解析（`resolveHeredoc`），
+  `expandHeredoc` 只遍历已就绪的词段
+- **`$(<file)` 判定上移**：`Segment.FileSub` 由解析期填（`readFileSubstitution` 从 `runner.go`
+  迁到 `parser.go`），`commandSubstitution` 不再读 `Inner` 判断形态
+- **删运行期入口**：`commandSubstitution` 的 `Parse(body)` 兜底改为内部错误断言；
+  删 `parseBraced`/`bracedAt`/`braced`/`expandArbitrary`（两处「解析期桥」随之消失）、`expansion.depth`
+- **`Word.Text` 降级为纯回显**：新增 `Word.literal()`，`Digits()`、`isExecCommand`、
+  `literalCommandName` 改用段判定；`applySegment`/`expandToString` 的 `$@`/`$*` 特例改用
+  `paramName(seg)`（只看裸引用，`${#*}` 这类带操作符的不再走特例）；`ast.go` 写明不变量注释
+- `redirect.go` 的空目标判定由 `Target.Text != ""` 改为 `len(Target.Segments) > 0`
+- **偏离 bash（承 §3.3.2 口径）**：`${…}` 坏替换（`${x@Q}`、`${}`、`${x!}`）与 heredoc 体内
+  反引号改为解析期报错——退出码 2、脚本一行不执行（此前是运行期报错，前面的命令已执行）
+- **新增测试** `vbash/parse_invariant_test.go`：AST 遍历断言所有 `$()/${…}/$(( ))` 段都已解析；
+  六类源码错误一律零输出 + 退出码 2；`${…}` 操作数按数据处理（`x='$(echo hi)'` 不会被再解析）
+- 顺带修正：`caseOp` 的模式参数经 `paramWord` 展开（原来直接用原文），`${x^[}]` 这类不再依赖原文形态
+- 验证：`go test ./...`、`go test -race ./vbash/`、`make cross` 全绿；`make vbash-check` **295/295
+  golden 零变动**；自建 bash 差分（`${…}` 71 例 + heredoc 22 例，`LC_ALL=C.UTF-8`）除既有
+  §3.3 已知缺口外无回退，新增分歧仅「坏替换的报错时机/退出码」
+
+## 2026-11-27 refactor(vbash): 算术表达式 AST 化（解析/求值分层，第 1/5 步）
+
+背景：`Parse` 本身是纯函数（无全局状态、深度靠参数传递），但它**不是唯一入口**——
+`$(( … ))` 的文本在运行期才解析（`arith.go` 边解析边求值），`${…}` 的操作数与 heredoc 体
+同理。目标是把解析收敛到 `Parse`，执行期不再解析任何脚本文本。
+
+本次改动（`$(( … ))` 一段）：
+
+- 新增 `vbash/arith_node.go`：`parseArith` **纯函数**，产出表达式 AST（Num/Var/Sub/Unary/
+  Binary/Ternary/Assign/Incr/Comma），语法错误在解析期报；删除 `arith_extra.go`、`arith_dollar.go`
+- 新增 `vbash/arith_eval.go`：`evalArith` 依赖 shell 状态求值（变量、`$( )`、赋值副作用）
+- `Segment.Arith` 由解析期填好；三条展开路径与重定向路径改为直接走 AST，不再读 `Inner`
+- `resolveSubstitutions` 补上 `Compound`（if/for/while 的条件与循环体）——此前这些位置的
+  `$( )` 只能靠运行期兜底解析
+- 有意偏离 bash（据用户决策，见 `capability` §3.3.2）：算术语法错误改为解析期报错，
+  脚本整体不执行
+- 对齐 bash 的两处修正：`&&`/`||` 短路、三元表达式只求值被选中的分支（此前两侧都求值）；
+  变量内容仍按表达式求值（`x='1+2'; echo $((x))` → 3，属数据而非源码）
+- 验证：`go test ./...` 绿；`make vbash-check` 295/295；bash 差分 124 例无回退
+- 后续第 2–5 步（`${…}` 节点化、heredoc 体段化、删运行期入口、`Word.Text` 降级）见上一条
+
+## 2026-11-27 docs(vbash): 「stderr 逐字节对齐 bash」限定为 C locale
+
+原表述把「文案对齐」说成了无条件成立。实际 vbash 的诊断硬编码英文 + `line N`，而非 C locale 下
+bash 走 gettext 本地化（本机 `LANG=zh_CN.UTF-8` → `bash: 行 1: f: 没有那个文件或目录`）。这是
+**文案口径**差异：不影响语义、退出码与诊断触发条件，只影响回显与 golden 录制。
+
+- `capability` §3.1「错误口径」改为「对齐 **C locale 下的 bash**（`LANG=C`/`LC_ALL=C`）」，并指向 §3.3
+- `capability` §3.3 新增一行记录该差异（vbash 一律英文 + `line N`；bash 跟随 locale），
+  注明影响面仅限回显文案与 golden，不算缺陷
+- `vbash-bench` §5 补「录制 locale」：`run.py` 的 `base_env` 已固定 `LANG`/`LC_ALL` 为 `C.UTF-8`，
+  与声明同口径；换 locale 重录的 golden 不可混用
+- 纯文档改动，无代码/行为变化；本仓未发版，仅在 `go.work` 联调下可见
+
 ## 2026-11-27 refactor(tools): 三处工具描述去掉实现细节与自相重复
 
 原则：**描述只写模型做决策需要的因果，不写宿主实现，也不在同一份定义里说两遍**（描述与 `params` 各一遍时，

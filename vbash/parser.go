@@ -92,6 +92,9 @@ func resolveSubstitutions(list *List, depth int) error {
 					if err := resolveWord(&r.Target, depth, list); err != nil {
 						return err
 					}
+					if err := resolveHeredoc(r.Heredoc, depth, list); err != nil {
+						return err
+					}
 				}
 				if cmd.Group != nil {
 					if err := resolveSubstitutions(cmd.Group, depth); err != nil {
@@ -103,34 +106,150 @@ func resolveSubstitutions(list *List, depth int) error {
 						return err
 					}
 				}
+				if cmd.Compound != nil {
+					if err := resolveCompound(cmd.Compound, depth); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
 	return nil
 }
 
+// resolveWord 在解析期把词段里的嵌套构造一次性解析完，执行期不再解析任何文本：
+//   - $() → seg.Sub（子 List）
+//   - $(( … )) → seg.Arith（算术 AST），其内层 $ 操作数递归解析
+//   - ${…} → seg.Param（操作数 Word），其内层构造递归解析
 func resolveWord(w *Word, depth int, parent *List) error {
 	for i := range w.Segments {
 		seg := &w.Segments[i]
-		if seg.Kind != SegCmdSub || seg.Sub != nil || seg.Inner == "" {
-			continue
-		}
-		if depth >= maxNestDepth {
-			return &SyntaxError{
-				Msg:   "命令替换嵌套过深（上限 " + itoa(maxNestDepth) + " 层）",
-				Token: "$(",
-				Line:  "命令替换嵌套超过 " + itoa(maxNestDepth) + " 层",
-				Pos:   seg.Pos,
+		switch seg.Kind {
+		case SegCmdSub:
+			if seg.Sub != nil || seg.FileSub != "" {
+				continue
+			}
+			// $(<file)：体是纯文件名，执行期直接读文件（等价 $(cat file)，不启子进程）。
+			if name, ok := readFileSubstitution(seg.Inner); ok {
+				seg.FileSub = name
+				continue
+			}
+			if depth >= maxNestDepth {
+				return &SyntaxError{
+					Msg:   "命令替换嵌套过深（上限 " + itoa(maxNestDepth) + " 层）",
+					Token: "$(",
+					Line:  "命令替换嵌套超过 " + itoa(maxNestDepth) + " 层",
+					Pos:   seg.Pos,
+				}
+			}
+			list, err := parseAt(seg.Inner, depth+1)
+			if err != nil {
+				return err
+			}
+			seg.Sub = list
+			mergeWarnings(parent, list.Warnings)
+		case SegArith:
+			if seg.Arith != nil {
+				continue
+			}
+			n, err := parseArith(seg.Inner, seg.Pos)
+			if err != nil {
+				return err
+			}
+			seg.Arith = n
+			if err := resolveArith(n, depth); err != nil {
+				return err
+			}
+		case SegBraced:
+			if seg.Param != nil {
+				continue
+			}
+			if depth >= maxNestDepth {
+				return &SyntaxError{
+					Msg: "参数展开嵌套过深（上限 " + itoa(maxNestDepth) + " 层）",
+					Pos: seg.Pos,
+				}
+			}
+			pe, err := parseParamExp(seg.Inner, seg.Pos)
+			if err != nil {
+				return err
+			}
+			seg.Param = pe
+			if err := resolveParamExp(pe, depth+1); err != nil {
+				return err
 			}
 		}
-		list, err := parseAt(seg.Inner, depth+1)
-		if err != nil {
-			return err
-		}
-		seg.Sub = list
-		mergeWarnings(parent, list.Warnings)
 	}
 	return nil
+}
+
+// resolveHeredoc 在解析期把 heredoc 体内文本词法化成词段并解析（$ 展开、$() 等），
+// 执行期不再词法化。不展开的 heredoc（<<'EOF'）保持原样。
+func resolveHeredoc(h *Heredoc, depth int, parent *List) error {
+	if h == nil || !h.ExpandBody {
+		return nil
+	}
+	segs, err := lexHeredocSegments(h.Body)
+	if err != nil {
+		return err
+	}
+	w := Word{Segments: segs, Pos: h.Pos, End: h.Pos}
+	if err := resolveWord(&w, depth, parent); err != nil {
+		return err
+	}
+	h.Segments = w.Segments
+	return nil
+}
+
+// resolveArith 递归解析算术 AST 里以 $ 开头的操作数（$name/$(…)/${…}/$((…))）。
+func resolveArith(n *arithNode, depth int) error {
+	if n == nil {
+		return nil
+	}
+	if n.Kind == arithSub {
+		if err := resolveWord(&n.Word, depth, nil); err != nil {
+			return err
+		}
+	}
+	if n.Index != nil {
+		if err := resolveArith(n.Index, depth); err != nil {
+			return err
+		}
+	}
+	for _, c := range []*arithNode{n.X, n.Y, n.Z} {
+		if err := resolveArith(c, depth); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveCompound 覆盖 if/for/while/until 的条件与循环体——它们挂在自己的
+// Compound 节点上，不属于 cmd.Words，早先漏掉导致这些位置的 $() 只能在运行期解析。
+func resolveCompound(c *Compound, depth int) error {
+	if c == nil {
+		return nil
+	}
+	for i := range c.Words {
+		if err := resolveWord(&c.Words[i], depth, nil); err != nil {
+			return err
+		}
+	}
+	if err := resolveSubstitutions(c.Cond, depth); err != nil {
+		return err
+	}
+	if err := resolveSubstitutions(c.Body, depth); err != nil {
+		return err
+	}
+	for _, clause := range c.Elifs {
+		if err := resolveSubstitutions(clause.Cond, depth); err != nil {
+			return err
+		}
+		if err := resolveSubstitutions(clause.Body, depth); err != nil {
+			return err
+		}
+	}
+	return resolveSubstitutions(c.Else, depth)
 }
 
 func (p *parser) source() (Token, error) {
@@ -593,7 +712,7 @@ func plainDigits(tok Token) (int, bool) {
 	if len(segs) != 1 || segs[0].Mode != ModeUnquoted || segs[0].Kind != SegLiteral {
 		return 0, false
 	}
-	return Word{Segments: segs, Text: tok.Text}.Digits()
+	return Word{Segments: segs}.Digits()
 }
 
 func isRedirectOp(op OpKind) bool {
@@ -808,4 +927,19 @@ func splitWord(w Word, n int) (Word, Word) {
 		tail.Segments = nil
 	}
 	return head, tail
+}
+
+func readFileSubstitution(body string) (string, bool) {
+	t := strings.TrimSpace(body)
+	if !strings.HasPrefix(t, "<") {
+		return "", false
+	}
+	name := strings.TrimSpace(t[1:])
+	if name == "" || strings.ContainsAny(name, "<>|&;()") {
+		return "", false
+	}
+	if strings.ContainsAny(name, "$`") {
+		return "", false
+	}
+	return name, true
 }

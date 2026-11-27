@@ -102,11 +102,20 @@ func (k SegmentKind) String() string {
 }
 
 type Segment struct {
-	Kind  SegmentKind
-	Text  string
+	Kind SegmentKind
+	// Text 是段的字面文本（SegLiteral 的内容，或整段源码原文）。
+	Text string
+	// Inner 是构造内部的源码原文：${…} / $((…)) / $(…) 的括号内文本。仅供诊断；
+	// 语义看 Sub / Arith / Param。SegVar 没有括号，名字只能放这里（$name 的 name）。
 	Inner string
 	Mode  WordMode
 	Sub   *List
+	// FileSub 非空表示 $() 体内是纯文件替换（$(<file)），值为文件名，执行期直接读文件。
+	FileSub string
+	// Arith 是 $(( … )) 的表达式 AST，由解析期填好；执行期不得再解析 Inner。
+	Arith *arithNode
+	// Param 是 ${…} 的解析结果（操作数已递归解析成 Word），同样由解析期填好。
+	Param *paramExp
 	Pos   Pos
 }
 
@@ -126,7 +135,10 @@ type Heredoc struct {
 	StripTabs  bool
 	ExpandBody bool
 	Body       string
-	Pos        Pos
+	// Segments 是体内部的词段（仅 ExpandBody 为真时填）：解析期词法化并解析完，
+	// 执行期只遍历求值。空体为 nil。
+	Segments []Segment
+	Pos      Pos
 }
 
 func (t Token) String() string {

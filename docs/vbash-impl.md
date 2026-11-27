@@ -3,6 +3,58 @@
 > 配套 `docs/vbash-plan.md`（范围与决策）。本文只记**实施过程中的偏差与自定决策**，
 > 按阶段（S1…S8）分节，每节记录：做了什么、与规划不一致处、为什么。
 
+## S10 解析/求值分层收口（2026-11-27，原规划无此阶段）
+
+**动机**：`Parse` 是纯函数，但长期不是源码的唯一入口——`$(( … ))`、`${…}` 的操作数、
+heredoc 体、以及 `commandSubstitution` 的 `seg.Inner` 都在执行期重新词法化/解析。
+后果不是性能，而是**报错时机不可控**（脚本执行到一半才炸）与**同一段文本两套解析器**
+（运行期那份往往缺边界处理，如 `${x:$((a>b?1:2))}` 的 `:` 被误切）。本阶段把解析彻底收敛到 `Parse`。
+
+### 产出
+
+| 文件 | 内容 |
+|---|---|
+| `vbash/arith_node.go`（新） | `parseArith` 纯函数 + 算术 AST（Num/Var/Sub/Unary/Binary/Ternary/Assign/Incr/Comma） |
+| `vbash/arith_eval.go`（新） | `evalArith`：依赖 shell 状态求值（变量、`$( )`、赋值副作用、`&&`/`\|\|` 短路、三元只求被选分支） |
+| `vbash/param_exp.go`（新） | `parseParamExp` + `paramExp{Name,Op,Pattern,Offset,Length,Pos}`、`splitSubstringArg` |
+| `vbash/expand.go` | `bracedAt`/`parseBraced`/`expandArbitrary` 换成 `bracedParam`/`paramWord`/`paramName`；`parameter` 只消费 `Param` |
+| `vbash/expand_extra.go` | `substringOp`/`subscriptValue`/`caseOp` 改收 `*Word` |
+| `vbash/parser.go` | `resolveWord` 覆盖 `$()`/`$(( ))`/`${…}`，新增 `resolveArith`/`resolveParamExp`/`resolveHeredoc`/`resolveCompound`；`readFileSubstitution` 迁入 |
+| `vbash/token.go` | `Segment.Arith`/`Param`/`FileSub`、`Heredoc.Segments`，并给 `Text`/`Inner` 写明「诊断用」 |
+| `vbash/runner.go` | `commandSubstitution` 只接受已备好的 `Sub`/`FileSub`，运行期 `Parse` 兜底改内部错误断言 |
+| `vbash/parse_invariant_test.go`（新） | AST 遍历断言「段已解析」+ 六类源码错误零输出 + `${…}` 操作数按数据处理 |
+| 删除 | `arith_extra.go`、`arith_dollar.go`、`parseBraced`、`bracedAt`、`braced`、`expandArbitrary`、`expansion.depth` |
+
+### 不变量（新增的硬约束）
+
+1. **解析器是源码的唯一入口**：`grep newLexer(` 只允许出现在 `parseAt`（`parser.go`）与
+   `RunScript`（`runner.go`）；`lexWordSegments`/`lexHeredocSegments` 只能在解析期调用。
+2. **段执行前必须带齐语义字段**：`SegCmdSub`→`Sub`（或 `FileSub`）、`SegBraced`→`Param`、
+   `SegArith`→`Arith`。缺了就是 bug，执行期报「内部错误」而不是现场解析。
+3. **`Word.Text` 只回显**：语义一律从 `Segments` 得出（需要字面文本时用 `Word.literal()`）。
+   `Segment.Inner` 同理，只有 `$name` 的名字必须留在 `Inner`。
+4. **数据不是源码**：变量内容进算术（`x='1+2'; echo $((x))`）、`${x:off:len}` 的下标仍会
+   在求值期解析一次——那是 bash 语义（数据求值），与「源码不再解析」不冲突，`arith.go` 顶部已注明。
+
+### 与规划的偏差与自定决策
+
+| # | 情况 | 处理 | 理由 |
+|---|---|---|---|
+| S10-1 | bash 对算术/坏替换/heredoc 反引号是**运行期**报错 | 一律**解析期**报错：退出码 2、一行不执行 | 用户决策：vbash 跑在 agent 回合内，「执行了一半才失败」会逼 agent 猜哪些副作用已生效；零副作用才可安全重试。代价写进 `capability` §3.3.2 |
+| S10-2 | 规划漏了 if/for/while 的 `$( )` 解析 | `resolveSubstitutions` 补 `Compound`（条件、循环体、elif/else） | 此前这些位置只能靠运行期兜底，收口后会直接暴露为缺口 |
+| S10-3 | `$(<file)` 的形态判定读 `seg.Inner` | 上移到解析期填 `Segment.FileSub` | 否则「执行期不解析」名不副实；该判定要看源码字符（`<`、`$`），属解析职责 |
+| S10-4 | 嵌套深度上限原来靠运行期 `expansion.depth` 计数 | `${…}` 改在 `resolveWord` 按解析深度报（`maxNestDepth`） | 解析期不设限就成了纯递归炸弹；`TestNestDepthBraced` 守这条 |
+| S10-5 | `${x^[}]`、`${x,[}]` 的模式字符取自原文 | 经 `paramWord` 展开后再判 `[ … ]` | 与其他算子一致（操作数是数据），顺带去掉对 `Inner` 原文形态的依赖 |
+| S10-6 | 空 `$()` 与 `$(<file)` 都靠「`Sub` 为 nil 时重新 `Parse`」兼容 | 空体照常解析成空 `List`，`FileSub` 单独走字段 | 断言分支要能区分「没解析」与「解析出空列表」 |
+
+### 验收
+
+- `go build/vet ./...`、`go test ./...`、`go test -race ./vbash/`、`make cross` 全绿
+- `make vbash-check` **295/295，golden 零变动**（解析期收口未改任何既有输出）
+- 自建 bash 差分（`${…}` 71 例 + heredoc 22 例，`LC_ALL=C.UTF-8`）：除 `capability` §3.3 既有
+  已知缺口外无回退；新增分歧只有「坏替换的报错时机与退出码」一条（即 S10-1）
+- 新增 `parse_invariant_test.go` 三条用例；`TestNestDepthBraced` 从运行期转为解析期后仍过
+
 ## S9 `command` 内建（2026-11-19，原属 P2 视需要项，按语料频次提前落地）
 
 ### 产出

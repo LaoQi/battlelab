@@ -19,22 +19,22 @@ func expandUnboundName(seg Segment) (string, bool) {
 	return seg.Inner, true
 }
 
-func bracedUnboundName(spec bracedOp) (string, bool) {
-	if bracedOpSuppliesDefault(spec) {
+func bracedUnboundName(p *paramExp) (string, bool) {
+	if paramExpSuppliesDefault(p) {
 		return "", false
 	}
-	switch spec.name {
+	switch p.Name {
 	case "", "?", "#", "@", "*", "$", "-", "0":
 		return "", false
 	}
-	if spec.name == "!" {
+	if p.Name == "!" {
 		return "!", true
 	}
-	return spec.name, true
+	return p.Name, true
 }
 
-func bracedOpSuppliesDefault(spec bracedOp) bool {
-	switch spec.op {
+func paramExpSuppliesDefault(p *paramExp) bool {
+	switch p.Op {
 	case ":-", "-", ":=", "=", ":+", "+", "?", ":?":
 		return true
 	}

@@ -25,7 +25,9 @@ agent/   回合核心：Config 校验 / LLM 双协议（chat、responses）/ 回
          会话存储与归档 / 交接（next_session、Continue）/ 统计 / 工具注册与 agent_custom / 图像（缩放、裁剪、EXIF）
 tools/   tools.Standard 装配标准集与顺序；shell/ = run_shell（借出终端经注入的 Console 窄接口；`shell` 取值写 `vbash` 即走进程内 vbash 解释器，无独立开关；`interactive` 的外部命令由会话宿主进程承载，调用方入口须调 `RunSessionHostIfRequested`）；image/ = read_image；
          builtin/ = get_time/get_env/calc
-vbash/   虚拟 bash 解释器（实验特性）：词法/解析/内建执行，外部程序透传；不依赖 tools/
+vbash/   虚拟 bash 解释器（实验特性）：词法/解析/内建执行，外部程序透传；不依赖 tools/。
+         解析一次到底：$()/${…}/$(( ))/heredoc 体都在 `Parse` 期解析完，执行期不再解析源码
+         （见 `docs/vbash-impl.md` S10 的四条不变量）
 ctty/    控制终端原语：/dev/tty、termios、模式复位/光标锚点、探测器、信号面（SIGTERM/SIGHUP/SIGINT/SIGWINCH/SIGQUIT）
 ```
 

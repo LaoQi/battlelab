@@ -28,7 +28,10 @@ type SyntaxError struct {
 	Token string
 	Line  string
 	EOF   bool
-	Pos   Pos
+	// Verbatim 为真时 Msg 自带完整诊断文案（算术/参数展开的解析期错误），
+	// 报告端不再套用「unexpected token」模板。
+	Verbatim bool
+	Pos      Pos
 }
 
 func (e *SyntaxError) Error() string {

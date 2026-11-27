@@ -94,6 +94,10 @@ cd testdata/vbash-bench
 **比对口径**：默认比 stdout / stderr / 退出码三项。stderr 文案各家实现不同，
 可用 `--no-stderr` 关掉；X 层用例本身只比 stdout + 退出码。
 
+**录制 locale**：`run.py` 把 `LANG`/`LC_ALL` 固定为 `C.UTF-8`，因为 bash 的 stderr 文案跟随 locale
+本地化。这与 `vbash-capability.md` §3.1「错误口径」声明的「对齐 C locale 下的 bash」是同一口径；
+换 locale 重录会得到本地化文案的 golden，两者不可混用。
+
 **反面参照**：`tools/reference-naive.py` 是故意写错的实现（盲切 `;|&`、忽略引号与 heredoc）。
 它的分数是基准的健康指标，见 §6。
 

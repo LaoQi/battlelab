@@ -2,14 +2,9 @@ package vbash
 
 import "strings"
 
-func (x *expansion) substringOp(value string, arg string) (string, error) {
-	offText, lenText := arg, ""
-	haveLen := false
-	if i := strings.IndexByte(arg, ':'); i >= 0 {
-		offText, lenText = arg[:i], arg[i+1:]
-		haveLen = true
-	}
-	off, err := x.subscriptValue(offText)
+// substringOp 处理 ${x:off:len}。off/len 是解析期备好的 Word，这里只做数据展开与算术求值。
+func (x *expansion) substringOp(value string, offWord, lenWord *Word) (string, error) {
+	off, _, err := x.subscriptValue(offWord)
 	if err != nil {
 		return "", err
 	}
@@ -24,17 +19,17 @@ func (x *expansion) substringOp(value string, arg string) (string, error) {
 		return "", nil
 	}
 	rest := runes[off:]
-	if !haveLen {
+	if lenWord == nil {
 		return string(rest), nil
 	}
-	n, err := x.subscriptValue(lenText)
+	n, text, err := x.subscriptValue(lenWord)
 	if err != nil {
 		return "", err
 	}
 	if n < 0 {
 		n += len(runes)
 		if n < 0 {
-			return "", runtimeErrf(Pos{}, "%s: substring expression < 0", strings.TrimSpace(lenText))
+			return "", runtimeErrf(Pos{}, "%s: substring expression < 0", text)
 		}
 		n -= off
 		if n <= 0 {
@@ -47,22 +42,30 @@ func (x *expansion) substringOp(value string, arg string) (string, error) {
 	return string(rest[:n]), nil
 }
 
-func (x *expansion) subscriptValue(text string) (int, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return 0, runtimeErrf(Pos{}, "substring expression < 0")
+// subscriptValue 求 ${x:off:len} 的下标表达式：先做数据展开，再按算术求值
+// （变量内容按表达式处理，与 $((x)) 一致），返回求值结果与展开后的文本。
+func (x *expansion) subscriptValue(w *Word) (int, string, error) {
+	if w == nil || len(w.Segments) == 0 {
+		return 0, "", runtimeErrf(Pos{}, "substring expression < 0")
 	}
-	expanded, err := x.expandArbitrary(text)
+	v, err := x.expandSegments(w.Segments)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return x.arith(strings.TrimSpace(expanded))
+	text := strings.TrimSpace(v)
+	n, err := x.arith(text, Pos{})
+	return n, text, err
 }
 
-func (x *expansion) caseOp(value, arg string, upper, single bool) string {
+// caseOp 处理 ${x^p}/${x^^p}/${x,p}/${x,,p}：p 是解析期备好的 Word。
+func (x *expansion) caseOp(value string, patWord *Word, upper, single bool) (string, error) {
+	text, err := x.paramWord(patWord)
+	if err != nil {
+		return "", err
+	}
 	pattern := ""
-	if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
-		pattern = arg[1 : len(arg)-1]
+	if strings.HasPrefix(text, "[") && strings.HasSuffix(text, "]") {
+		pattern = text[1 : len(text)-1]
 	}
 	runes := []rune(value)
 	for i, r := range runes {
@@ -78,7 +81,7 @@ func (x *expansion) caseOp(value, arg string, upper, single bool) string {
 			break
 		}
 	}
-	return string(runes)
+	return string(runes), nil
 }
 
 func toUpperRune(r rune) rune {

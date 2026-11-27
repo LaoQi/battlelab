@@ -123,6 +123,9 @@ type Redirect struct {
 	Pos     Pos
 }
 
+// Word 是一个词。**不变量**：语义一律从 Segments 得出（展开、分词、判定），
+// Text 只是源码原文，仅供回显与诊断（错误消息、AST dump、函数定义打印）。
+// 执行期不得用 Text 驱动任何语义决策——它是扁平字符串，看不出引号与段边界。
 type Word struct {
 	Segments []Segment
 	Text     string
@@ -157,12 +160,25 @@ func (w Word) Plain() bool {
 	return w.Segments[0].Mode == ModeUnquoted
 }
 
+// literal 返回该词的字面文本：仅当它正好是一个未引用的字面段。
+func (w Word) literal() (string, bool) {
+	if len(w.Segments) != 1 {
+		return "", false
+	}
+	seg := w.Segments[0]
+	if seg.Kind != SegLiteral || seg.Mode != ModeUnquoted {
+		return "", false
+	}
+	return seg.Text, true
+}
+
 func (w Word) Digits() (int, bool) {
-	if !w.Plain() || w.Text == "" {
+	text, ok := w.literal()
+	if !ok || text == "" {
 		return 0, false
 	}
 	n := 0
-	for _, r := range w.Text {
+	for _, r := range text {
 		if r < '0' || r > '9' {
 			return 0, false
 		}

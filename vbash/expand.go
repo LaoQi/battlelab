@@ -5,10 +5,9 @@ import (
 )
 
 type expansion struct {
-	env   *Env
-	runs  *Runner
-	io    *IO
-	depth int
+	env  *Env
+	runs *Runner
+	io   *IO
 }
 
 func (x *expansion) commandSubstitution(seg Segment) (string, error) {
@@ -114,7 +113,8 @@ func (x *expansion) applySegment(st *fieldState, seg Segment) error {
 		st.put(seg.Text, seg.Mode != ModeUnquoted)
 		return nil
 	case SegVar, SegBraced:
-		if seg.Inner == "@" && seg.Mode != ModeUnquoted {
+		name := paramName(seg)
+		if name == "@" && seg.Mode != ModeUnquoted {
 			args := x.env.Args()
 			if len(args) == 0 {
 				return nil
@@ -126,11 +126,11 @@ func (x *expansion) applySegment(st *fieldState, seg Segment) error {
 			}
 			return nil
 		}
-		if seg.Inner == "*" && seg.Mode != ModeUnquoted {
+		if name == "*" && seg.Mode != ModeUnquoted {
 			st.put(x.env.JoinArgs(), true)
 			return nil
 		}
-		if seg.Inner == "*" {
+		if name == "*" {
 			st.putSplit(x.env.JoinArgs(), x.env.IFS())
 			return nil
 		}
@@ -152,7 +152,7 @@ func (x *expansion) applySegment(st *fieldState, seg Segment) error {
 		st.putSplit(value, x.env.IFS())
 		return nil
 	case SegArith:
-		v, err := x.arith(seg.Inner)
+		v, err := x.evalArithSeg(seg)
 		if err != nil {
 			return err
 		}
@@ -267,6 +267,18 @@ func splitIFS(s, ifs string) []string {
 
 func isIFSWhite(c byte) bool { return c == ' ' || c == '\t' || c == '\n' }
 
+// paramName 返回「纯引用」的参数名：$name 取名字，${name}（无任何操作符）取 Name，
+// 带操作符的 ${…} 返回 ""——它的语义由 Param.Op 决定，不是对某个参数的裸引用。
+func paramName(seg Segment) string {
+	if seg.Kind == SegVar {
+		return seg.Inner
+	}
+	if seg.Param != nil && seg.Param.Op == "" {
+		return seg.Param.Name
+	}
+	return ""
+}
+
 func (x *expansion) parameter(seg Segment) (string, error) {
 	if seg.Kind == SegVar {
 		if seg.Inner == "@" || seg.Inner == "*" {
@@ -275,32 +287,18 @@ func (x *expansion) parameter(seg Segment) (string, error) {
 		value, _ := x.env.LookupDisplay(seg.Inner)
 		return value, nil
 	}
-	return x.bracedAt(seg.Inner, seg.Mode, seg.Pos)
+	if seg.Param == nil {
+		return "", runtimeErrf(seg.Pos, "内部错误：${…} 段未经解析：%s", seg.Text)
+	}
+	return x.bracedParam(seg.Param)
 }
 
-type bracedOp struct {
-	name string
-	op   string
-	arg  string
-}
-
-func (x *expansion) parseBraced(expr string) (bracedOp, error) {
-	if expr == "" {
-		return bracedOp{}, runtimeErrf(Pos{}, "bad substitution: ${}")
+// paramWord 把 ${…} 的操作数 Word 展开成字符串（数据展开，不参与 IFS 分词）。
+func (x *expansion) paramWord(w *Word) (string, error) {
+	if w == nil {
+		return "", nil
 	}
-	if strings.HasPrefix(expr, "#") && len(expr) > 1 {
-		rest := expr[1:]
-		if !strings.HasPrefix(rest, "#") && isBracedPlainName(rest) {
-			return bracedOp{name: rest, op: "#len"}, nil
-		}
-	}
-	if strings.HasPrefix(expr, "!") && len(expr) > 1 && isBracedPlainName(expr[1:]) {
-		return bracedOp{name: expr[1:], op: "!"}, nil
-	}
-	if name, op, arg, ok := splitBracedSuffix(expr); ok {
-		return bracedOp{name: name, op: op, arg: arg}, nil
-	}
-	return bracedOp{}, runtimeErrf(Pos{}, "%s: bad substitution", expr)
+	return x.expandSegments(w.Segments)
 }
 
 func isBracedPlainName(expr string) bool {
@@ -365,148 +363,118 @@ func isBracedSpecialName(expr string) bool {
 	return ok
 }
 
-func (x *expansion) braced(expr string, mode WordMode) (string, error) {
-	return x.bracedAt(expr, mode, Pos{})
-}
-
-func (x *expansion) bracedAt(expr string, mode WordMode, pos Pos) (string, error) {
-	spec, err := x.parseBraced(expr)
-	if err != nil {
-		return "", err
-	}
-	if spec.name == "@" || spec.name == "*" {
-		if spec.op == "#len" {
+// bracedParam 执行期求值 ${…}：各操作数已是解析期备好的 Word/paramExp，
+// 这里只做数据展开与算术求值，不再解析任何脚本文本。
+func (x *expansion) bracedParam(p *paramExp) (string, error) {
+	if p.Name == "@" || p.Name == "*" {
+		if p.Op == "#len" {
 			return itoa(len(x.env.Args())), nil
 		}
 		return strings.Join(x.env.Args(), " "), nil
 	}
-	value, set := x.env.LookupDisplay(spec.name)
+	value, set := x.env.LookupDisplay(p.Name)
 	if x.env.NounSet && !set {
-		if name, ok := bracedUnboundName(spec); ok {
-			return "", x.runs.unboundAt(name, pos)
+		if name, ok := bracedUnboundName(p); ok {
+			return "", x.runs.unboundAt(name, p.Pos)
 		}
 	}
-	switch spec.op {
+	switch p.Op {
 	case "":
 		return value, nil
 	case "#len":
 		return itoa(len([]rune(value))), nil
 	case ":":
-		return x.substringOp(value, spec.arg)
+		return x.substringOp(value, p.Offset, p.Length)
 	case "^^":
-		return x.caseOp(value, spec.arg, true, false), nil
+		return x.caseOp(value, p.Pattern, true, false)
 	case ",,":
-		return x.caseOp(value, spec.arg, false, false), nil
+		return x.caseOp(value, p.Pattern, false, false)
 	case "^":
-		return x.caseOp(value, spec.arg, true, true), nil
+		return x.caseOp(value, p.Pattern, true, true)
 	case ",":
-		return x.caseOp(value, spec.arg, false, true), nil
+		return x.caseOp(value, p.Pattern, false, true)
 	case "!":
 		if !set {
-			return "", runtimeErrf(Pos{}, "%s: invalid indirect expansion", spec.name)
+			return "", runtimeErrf(p.Pos, "%s: invalid indirect expansion", p.Name)
 		}
 		target, ok := x.env.Lookup(value)
 		if !ok {
-			return "", runtimeErrf(Pos{}, "%s: invalid indirect expansion", value)
+			return "", runtimeErrf(p.Pos, "%s: invalid indirect expansion", value)
 		}
 		return target, nil
 	case ":-":
 		if !set || value == "" {
-			return x.expandArbitrary(spec.arg)
+			return x.paramWord(p.Pattern)
 		}
 		return value, nil
 	case "-":
 		if !set {
-			return x.expandArbitrary(spec.arg)
+			return x.paramWord(p.Pattern)
 		}
 		return value, nil
 	case ":=":
 		if !set || value == "" {
-			v, err := x.expandArbitrary(spec.arg)
+			v, err := x.paramWord(p.Pattern)
 			if err != nil {
 				return "", err
 			}
-			x.env.Set(spec.name, v, false)
+			x.env.Set(p.Name, v, false)
 			return v, nil
 		}
 		return value, nil
 	case "=":
 		if !set {
-			v, err := x.expandArbitrary(spec.arg)
+			v, err := x.paramWord(p.Pattern)
 			if err != nil {
 				return "", err
 			}
-			x.env.Set(spec.name, v, false)
+			x.env.Set(p.Name, v, false)
 			return v, nil
 		}
 		return value, nil
 	case ":?", "?":
-		bad := !set || (spec.op == ":?" && value == "")
+		bad := !set || (p.Op == ":?" && value == "")
 		if bad {
-			msg, err := x.expandArbitrary(spec.arg)
+			msg, err := x.paramWord(p.Pattern)
 			if err != nil {
 				return "", err
 			}
 			if msg == "" {
 				msg = "parameter null or not set"
 			}
-			return "", runtimeErrf(Pos{}, "%s: %s", spec.name, msg)
+			return "", runtimeErrf(p.Pos, "%s: %s", p.Name, msg)
 		}
 		return value, nil
 	case ":+":
 		if set && value != "" {
-			return x.expandArbitrary(spec.arg)
+			return x.paramWord(p.Pattern)
 		}
 		return "", nil
 	case "+":
 		if set {
-			return x.expandArbitrary(spec.arg)
+			return x.paramWord(p.Pattern)
 		}
 		return "", nil
-	case "#":
-		pat, err := x.expandArbitrary(spec.arg)
+	case "#", "##", "%", "%%":
+		pat, err := x.paramWord(p.Pattern)
 		if err != nil {
 			return "", err
 		}
-		return trimPattern(value, pat, 1)
-	case "##":
-		pat, err := x.expandArbitrary(spec.arg)
+		return trimPattern(value, pat, map[string]int{"#": 1, "##": 2, "%": 3, "%%": 4}[p.Op])
+	case "/", "//":
+		pat, err := x.paramWord(p.Pattern)
 		if err != nil {
 			return "", err
 		}
-		return trimPattern(value, pat, 2)
-	case "%":
-		pat, err := x.expandArbitrary(spec.arg)
-		if err != nil {
-			return "", err
-		}
-		return trimPattern(value, pat, 3)
-	case "%%":
-		pat, err := x.expandArbitrary(spec.arg)
-		if err != nil {
-			return "", err
-		}
-		return trimPattern(value, pat, 4)
-	case "/":
-		pat, err := x.expandArbitrary(spec.arg)
-		if err != nil {
-			return "", err
-		}
-		return replacePattern(value, pat, false)
-	case "//":
-		pat, err := x.expandArbitrary(spec.arg)
-		if err != nil {
-			return "", err
-		}
-		return replacePattern(value, pat, true)
+		return replacePattern(value, pat, p.Op == "//")
 	case "/#":
-		pat, err := x.expandArbitrary(spec.arg)
+		pat, err := x.paramWord(p.Pattern)
 		if err != nil {
 			return "", err
 		}
 		return replacePrefixPattern(value, pat)
 	}
-	return "", runtimeErrf(Pos{}, "%s: bad substitution", expr)
+	return "", runtimeErrf(p.Pos, "%s: bad substitution", p.Name)
 }
 
 func trimPattern(value, spec string, kind int) (string, error) {
@@ -631,11 +599,10 @@ func (x *expansion) expandToString(w Word) (string, error) {
 		case SegLiteral:
 			b.WriteString(seg.Text)
 		case SegVar, SegBraced:
-			if seg.Inner == "@" {
+			if name := paramName(seg); name == "@" {
 				b.WriteString(strings.Join(x.env.Args(), " "))
 				continue
-			}
-			if seg.Inner == "*" {
+			} else if name == "*" {
 				b.WriteString(x.env.JoinArgs())
 				continue
 			}
@@ -645,7 +612,7 @@ func (x *expansion) expandToString(w Word) (string, error) {
 			}
 			b.WriteString(v)
 		case SegArith:
-			v, err := x.arith(seg.Inner)
+			v, err := x.evalArithSeg(seg)
 			if err != nil {
 				return "", err
 			}
@@ -661,19 +628,9 @@ func (x *expansion) expandToString(w Word) (string, error) {
 	return b.String(), nil
 }
 
-func (x *expansion) expandArbitrary(text string) (string, error) {
-	if text == "" {
-		return "", nil
-	}
-	if x.depth >= maxNestDepth {
-		return "", &SyntaxError{Msg: "参数展开嵌套过深（上限 " + itoa(maxNestDepth) + " 层）"}
-	}
-	x.depth++
-	defer func() { x.depth-- }()
-	segs, err := lexWordSegments(text)
-	if err != nil {
-		return "", err
-	}
+// expandSegments 按段把值拼成字符串：不参与 IFS 分词，供 ${…} 操作数、
+// 算术里的 $ 操作数等「数据展开」复用。
+func (x *expansion) expandSegments(segs []Segment) (string, error) {
 	var b strings.Builder
 	for _, seg := range segs {
 		switch seg.Kind {
@@ -686,7 +643,7 @@ func (x *expansion) expandArbitrary(text string) (string, error) {
 			}
 			b.WriteString(v)
 		case SegArith:
-			v, err := x.arith(seg.Inner)
+			v, err := x.evalArithSeg(seg)
 			if err != nil {
 				return "", err
 			}

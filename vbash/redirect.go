@@ -59,7 +59,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 	target := ""
 	if redir.Heredoc != nil {
 		target = redir.Heredoc.Body
-	} else if redir.Target.Text != "" || redir.Op != OpGreatAmp && redir.Op != OpLessAmp {
+	} else if len(redir.Target.Segments) > 0 || redir.Op != OpGreatAmp && redir.Op != OpLessAmp {
 		fields, err := r.expn.expand(redir.Target)
 		if err != nil {
 			return err
@@ -131,7 +131,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 	case OpDLess, OpDLessDash:
 		body := target
 		if redir.Heredoc != nil && redir.Heredoc.ExpandBody {
-			expanded, err := r.expandHeredoc(body)
+			expanded, err := r.expandHeredoc(redir.Heredoc)
 			if err != nil {
 				return err
 			}
@@ -163,13 +163,13 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 	return runtimeErrf(redir.Pos, "不支持的重定向 %s", redir.Op.String())
 }
 
-func (r *Runner) expandHeredoc(body string) (string, error) {
-	segs, err := lexHeredocSegments(body)
-	if err != nil {
-		return "", err
+// expandHeredoc 展开 heredoc 体：体内的词段已在解析期备好，这里只遍历求值。
+func (r *Runner) expandHeredoc(h *Heredoc) (string, error) {
+	if h == nil {
+		return "", nil
 	}
 	var b strings.Builder
-	for _, seg := range segs {
+	for _, seg := range h.Segments {
 		switch seg.Kind {
 		case SegLiteral:
 			b.WriteString(seg.Text)
@@ -184,7 +184,7 @@ func (r *Runner) expandHeredoc(body string) (string, error) {
 			}
 			b.WriteString(v)
 		case SegArith:
-			v, err := r.expn.arith(seg.Inner)
+			v, err := r.expn.evalArithSeg(seg)
 			if err != nil {
 				return "", err
 			}

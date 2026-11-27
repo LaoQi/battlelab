@@ -53,16 +53,8 @@ func literalCommandName(cmd *Command) string {
 	if len(cmd.Words) == 0 {
 		return ""
 	}
-	first := cmd.Words[0]
-	if first.Quoted() {
-		return ""
-	}
-	for _, seg := range first.Segments {
-		if seg.Kind != SegLiteral || seg.Mode != ModeUnquoted {
-			return ""
-		}
-	}
-	return first.Text
+	name, _ := cmd.Words[0].literal()
+	return name
 }
 
 func (r *Runner) startAsync(cmd *Command, io *IO, pos Pos) (int, bool) {
