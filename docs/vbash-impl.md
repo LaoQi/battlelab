@@ -1,7 +1,74 @@
 # 虚拟 bash：实施记录
 
 > 配套 `docs/vbash-plan.md`（范围与决策）。本文只记**实施过程中的偏差与自定决策**，
-> 按阶段（S1…S8）分节，每节记录：做了什么、与规划不一致处、为什么。
+> 按阶段（S1…S12）分节，每节记录：做了什么、与规划不一致处、为什么。
+
+## S12 进程替换 `<()` / `>()`（2026-11-27，把 §3.5 定稿落地）
+
+**动机**：`docs/vbash-plan.md` §3.5 定的实施目标。真实语料 64 处 / 41 次 `run_shell` 调用
+（`diff`/`comm`/`paste`/`sha256sum -c` 为主，`>(...)` 9 次），报错会让模型把整条命令重写。
+
+### 产出
+
+| 文件 | 内容 |
+|---|---|
+| `vbash/token.go` | `SegProcSub` 段种类 + `Segment.ProcOut`（真 = `>(...)`） |
+| `vbash/lexer.go` | `readProcSubWord`（复用 `$()` 的括号配对与引号状态机）；`<(`/`>(` 从 `unsupportedOps` 移除；**限定独立单词**（前后紧贴别的字符都报语法错误，见 S12-1） |
+| `vbash/parser.go` | `resolveWord` 预解析 `seg.Sub`（与 `$()` 同一入口，执行期不再解析源码） |
+| `vbash/expand.go` | `SegProcSub` → 单字段路径：不参与 IFS 分词、不参与 glob |
+| `vbash/procsub.go` | `procSub` 实体、`procSubstitution`、`makeFifoPath`、两个 goroutine 侧、`close`、帧级/脚本级两套收摊 |
+| `vbash/procsub_posix.go` | `fifoOpenWrite`（O_NONBLOCK 轮询等消费者，ctx 可取消）/ `fifoOpenRead` / `fifoBlocking` |
+| `vbash/procsub_nofifo.go` | 无 FIFO 平台的桩（永远走不到，只为跨平台编译） |
+| `vbash/platform*.go` | `platformOps.Mkfifo`：posix 填 `syscall.Mkfifo`，Windows 显式 nil（= 不支持） |
+| `vbash/runner.go` | `procSubs`（帧级）/ `rootProcSubs`（脚本级）/ `procSubPersist`；`runCommand` 顶部帧化；`RunList` 兜底 |
+| `vbash/redirect.go` | `applyExecRedirects` 期间置 `procSubPersist`；把 shell 自持的 FIFO 写端交给实体 |
+| `vbash/procsub_posix_test.go` | 7 组用例：外部消费 / 两路消费者 / 解释器消费与 `while read` / `>( )` 写侧 / `exec > >(tee)` 持久 / 没人消费即返回 / 词内拼接报错 |
+| `vbash/procsub_nofifo_test.go` | Windows：展开期 `UnsupportedError`、命令一条都不执行 |
+| `vbash/parse_invariant_test.go` | `walkWords` 断言补 `SegProcSub → seg.Sub != nil` |
+
+### 关键设计点（都是踩出来的，别改回去）
+
+1. **fd 要显式改回阻塞**：`os.OpenFile(..., O_NONBLOCK)` 之后 `(*os.File).Fd()` **不会**恢复阻塞
+   （Go 的 `newFile` 只在 `kind == kindSock` 时置 `f.nonblock`），子进程继承 O_NONBLOCK，`cat`/`tee`
+   读 FIFO 直接 `EAGAIN`（`tee: 读取错误: 资源暂时不可用`）。故 `fifoBlocking` 显式
+   `syscall.SetNonblock(fd, false)`。用 O_NONBLOCK 打开只是为了能轮询等消费者——阻塞 open 无法被 ctx 取消。
+2. **内层的 stdout/stderr 取「展开那一刻」**：`exec > >(tee log)` 的重定向在目标展开**之后**才生效；
+   内层若在 goroutine 里读 `r.IO`，tee 就会写回自己读的 FIFO（实测回灌 27MB）。故 `startProcSub`
+   在调用方 goroutine 里先把 `Out`/`Err` 取好传进去。
+3. **`>(...)` 的收摊顺序**：`closeWriter`（保护写端）→ 关 shell 自持写端 → `waitDone` → 才 `cancel`。
+   **不能**先 cancel：内层可能还没 start，一 cancel 连命令都起不来（`echo hi > >(cat)` 静默丢输出）。
+4. **shell 自持写端必须交回实体**：`exec > >(tee f)` 的 fd 留给 shell（不进 `redirectCleanup`），
+   内层因此永远等不到 EOF——不交回就只能靠 500ms×2 超时 + cancel 硬杀（实测每条这种脚本结尾慢 1s，
+   且内层未写出的数据可能被丢）。`applyExecRedirects` 装配完把 `cl.files` 里 `Name()` 等于 FIFO 路径
+   的那个交给 `procSub.adoptShellWriter`，脚本结束时先关它。
+5. **不许跨 goroutine 关 `*os.File`**：内层的读端会作为内层命令的 stdin 交给 `os/exec`，`Cmd.Start`
+   要调 `Fd()`；收摊时从主 goroutine 关它是数据竞争（CPU 压力下 `-race` 能稳定撞出
+   `internal/poll.(*FD).destroy` vs `os.(*File).fd`）。现在内层的 fd 一律由内层 goroutine 自己的
+   `defer f.Close()` 关。
+6. **帧边界 = 一条简单命令**：`while read …; do …; done < <(…)` 的 producer 必须撑过整个循环体，
+   `diff <(a) <(b)` 的两条要在 `diff` 返回后才收。`runCommand` 顶部存旧帧、退出时收本帧再还原
+   （嵌套命令各管各的）；`RunList` 兜底收掉 `cmd &` 这类不走帧的路径。
+
+### 与规划的偏差与自定决策
+
+| # | 情况 | 处理 | 理由 |
+|---|---|---|---|
+| S12-1 | §3.5 未定「词内拼接」 | `x<(a)` / `<(a)x` 一律解析期报错，不做拼接 | bash 允许（`--file=<(x)` → `--file=/dev/fd/63`），但那要求 `<`/`>` 不再是元字符，会推翻整个词法层的边界假设；**静默拆成两个参数**比报错危险。语料 0 次。检出靠 lexer 记住上一个 `TokWord` 的结束下标 |
+| S12-2 | §3.5 未定 Windows 的降级形态 | `Mkfifo == nil` 的平台在**展开期**报 `UnsupportedError`，不回落 | 没有 FIFO 就没有「名字 → 流」的形态；普通文件替代会让消费者拿到可 seek、一次性的语义，与 bash 完全不同，不如显式失败 |
+| S12-3 | 桩文件 `procsub_nofifo.go` | 保留两个永远返回错误的 open 函数 | 让实现文件不必按平台拆两份（与 `shtool_*`/`testpath_*` 同一口径） |
+| S12-4 | `close()` 原设计「关读端把阻塞的读捅醒」 | 删掉这个兜底分支 | 读端会作为子进程 stdin 被 `os/exec` 调 `Fd()`，跨 goroutine 关它是数据竞争；取消（`cancel`）本来就会杀掉内层进程，兜底分支既无用又有害 |
+
+### 验收
+
+- `go test ./vbash/`、`go test -race ./vbash/`（含 4 路 CPU 压力下 `-run TestProcSub -count=60`）、
+  `go build ./... && go vet ./...`、`go test ./...`
+- `make cross`（darwin/windows 的 vet + 逐包测试编译，含 nofifo 桩与 Windows 用例）、
+  `make vbash-check` 295/295（零变动）
+- tanya / ivan 全仓 `go build`/`vet`/`test` 通过
+- 手工核对：`diff <(a) <(b)`、`comm -23`、`paste`、`md5sum <(…)`、`sort <(…) <(…)`、
+  `while read l; do …; done < <(…)`、`read -r x < <(…)`、`echo hi > >(cat)`、`exec > >(tee f)`、
+  `tee >(cat) < <(…)`、`echo <(sleep 100)`（立即返回）、`diff -q <(yes) <(echo y)`；
+  收尾无 `/tmp/vbash-ps-*` 残留
 
 ## S11 重定向 fd 语义与失败语义（2026-11-27）
 

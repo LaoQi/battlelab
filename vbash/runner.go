@@ -40,6 +40,12 @@ type Runner struct {
 	// NoClobber 是 `set -C`（noclobber）：`> 已存在文件` 失败，`>|` 与 `>>` 不受限。
 	NoClobber  bool
 	noArgvHost bool
+
+	// procSubs 是本帧（一条简单命令）登记的进程替换实体，runCommand 的 defer 收摊；
+	// rootProcSubs 是脚本级实体（`exec > >(...)` 把 fd 留给 shell 的情形）。
+	procSubs       []*procSub
+	rootProcSubs   []*procSub
+	procSubPersist bool
 }
 
 // CmdState 描述一条外部命令相对终端的处境，随 ConfigureCmd 一起交给实现方。
@@ -178,6 +184,12 @@ func (r *Runner) printWarnings(list *List, errw io.Writer) {
 func (r *Runner) RunList(list *List) (int, error) {
 	r.initJobs()
 	r.printWarnings(list, r.IO.Err)
+	defer func() {
+		// 兜底：`cmd &` 这类不走 runCommand 帧的路径可能留下帧级实体，
+		// 脚本结束时一并收摊，避免 goroutine 与 FIFO 名字泄漏。
+		r.flushProcSubs()
+		r.flushRootProcSubs()
+	}()
 	code, err := r.runList(list, r.IO)
 	var exitReq ExitRequest
 	if err != nil && asExit(err, &exitReq) {
@@ -372,6 +384,14 @@ func (r *Runner) runPipeline(pl *Pipeline, io *IO) (int, error) {
 }
 
 func (r *Runner) runCommand(cmd *Command, io *IO) (int, error) {
+	// 进程替换实体活到**本条简单命令**结束：帧内登记、帧内收摊，嵌套命令各管各的
+	// （`while read ...; do ...; done < <(cmd)` 的 producer 必须撑过整个循环体）。
+	outerSubs := r.procSubs
+	r.procSubs = nil
+	defer func() {
+		r.flushProcSubs()
+		r.procSubs = outerSubs
+	}()
 	if cmd.Compound != nil {
 		io2, cleanup, err := r.applyRedirects(cmd, io)
 		if err != nil {

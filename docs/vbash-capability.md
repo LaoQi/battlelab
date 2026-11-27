@@ -75,6 +75,7 @@ tool, err := shell.New(shell.Config{
 | **`cd`** | `cd`（回家）、`cd -`（并打印目标）、`-L`/`-P`、维护 `PWD`/`OLDPWD` |
 | **`read`** | `-r`、`-u N`（从 fd N 读，坏 fd 按 bash 打 `read: N: invalid file descriptor`）、多变量切分（末变量吃剩余）、缺省 `REPLY`、EOF 返回 1、`while read` 惯用法 |
 | **外部程序** | `$PATH` 查找、`argv[0]` 原样传递、cwd 与导出环境继承、退出码透传、信号退出复刻 `Killed  cmd` 文案、126/127 语义 |
+| **进程替换** | POSIX：`<(...)` 与 `>(...)`。展开成一个**命名管道路径**（系统临时目录下 `vbash-ps-<pid>-<序号>`，0600，不参与 IFS 分词与 glob），内层命令在 goroutine 里读写它。可用：`diff <(a) <(b)`（多路并存到命令结束）、`wc -l < <(cmd)`、`while read …; do …; done < <(…)`（撑过整个循环体）、`echo hi > >(cat)`、`exec > >(tee log)`（内层活到脚本结束）、没人消费的 `echo <(cmd)`（立即返回）。**无命名管道的平台（Windows）在展开期报 `UnsupportedError`**；词内拼接（`x<(a)`）解析期报错，见 §3.3.2 |
 | **错误口径** | 语法错误/命令不存在/`Is a directory`/heredoc 告警等 stderr **文案对齐 C locale 下的 bash**（`LANG=C`/`LC_ALL=C`，无 gettext 翻译）；shell 名前缀可注入。非 C locale 下 bash 会本地化，差异记录在 §3.3 |
 
 ### 3.2 明确不支持（报错，不回落）
@@ -86,7 +87,6 @@ tool, err := shell.New(shell.Config{
 | 反引号 `` `cmd` `` | `UnsupportedError`，提示改用 `$( … )` |
 | `(( … ))` 算术命令 | `UnsupportedError`，提示改用 `$(( … ))` |
 | `<<<` here-string | `UnsupportedError`，提示改用 heredoc |
-| 进程替换 `<(...)` / `>(...)` | **当前**仍报 `UnsupportedError`（提示改用 `$( … )` + 临时文件），但**已定为实施目标**，见 `docs/vbash-plan.md` §3.5——不要把它当作「永久不做」 |
 | `\|&` | `UnsupportedError`，提示改用 `2>&1 \|` |
 | `;&` / `;;&` | `UnsupportedError`（`case` 分支符） |
 | `select` / `coproc` / `time` / `function` 关键字 | `UnsupportedError` |
@@ -116,6 +116,8 @@ tool, err := shell.New(shell.Config{
 | 作业控制（`jobs`/`fg`/`bg`/`disown`/`kill %N`） | 不实现（语料零使用）；`jobs` → `command not found`(127)、`kill %1` → 报 `arguments must be process or job IDs` | 支持 |
 | 主动 `setsid` 逃逸 | **允许逃逸**，围栏收割时放行（设计取舍，见 §4） | 无此概念 |
 | 外部命令的 fd 3+ | **解释器内部**（内建、`read -u N`、`<&N` 复制）完全生效，但 fd 3+ **不传给外部程序**（`sh -c 'echo x >&3' 3>f` 会失败）。首次遇到会打一条 `fd N: not passed to external commands` 提示，避免静默误判 | 支持 |
+| 进程替换的路径形态 | `<系统临时目录>/vbash-ps-<pid>-<序号>`（真实存在的 FIFO；命令结束后即删除） | `/dev/fd/N`（bash 在无 `/dev/fd` 时才降级到 FIFO，名字是 `/tmp/sh-thd-*`） |
+| 进程替换内层的收尾 | `>(...)` 收摊会等内层退出（最多 0.5s，等不到就取消）；`<(...)` 直接取消 + 删名字 | bash 不等待进程替换的子进程，内层可能在本条命令结束后继续跑 |
 | 已关闭的 stdin 传给外部程序 | `exec 0<&-` 后外部程序读到的是空输入（EOF）而非 `Bad file descriptor` | 子进程继承到已关闭 fd 0，读即报错 |
 | `command -V` 查函数 | 只报 `f is a function` | 除该行外还格式化打印函数体（`FuncDef` 只存 AST 不存源码，做函数体打印需 AST pretty-printer，收益不足；`-v` 两家一致） |
 | `command -V`/`-v` 的 PATH 命中路径 | 每次都新鲜查找 | 读 shell 的 hash 表：程序被删/移走后仍报**陈旧**路径直到 `hash -r`（vbash 不复刻这个实现细节） |
@@ -140,6 +142,13 @@ bash 对**算术语法错误**（`echo $((1+))`）、**`${…}` 坏替换**、**
 理由：vbash 默认在 agent 回合内执行命令，「执行了一半才失败」会让 agent 去猜哪些副作用
 已生效；解析期报错保证零副作用、可安全重试。代价是与 bash 的报错时机不同，脚本不能依赖
 「先执行、后报错」的顺序。
+
+另有一条**专属**的解析期报错：**进程替换只能作为独立单词**。bash 允许词内拼接
+（`--file=<(gen)` → `--file=/dev/fd/63`、`x<(gen)` → `x/dev/fd/63`），vbash 对
+`x<(a)` / `<(a)x` / `x=<(a)` 一律报 `SyntaxError`（退出码 2，零执行）。理由是拼接要求
+`<`/`>` 不再是词法层的元字符，会推翻整个单词边界假设；而**静默拆成两个参数**
+（`echo x<(a)` 变 `x /tmp/vbash-ps-…`）比报错危险得多。接 `--flag=` 的写法改用变量：
+`f=<(gen); cmd --file=$f`。
 
 ### 3.4 嵌套深度与规模上限
 

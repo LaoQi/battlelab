@@ -21,9 +21,22 @@ func (r *Runner) applyExecRedirects(cmd *Command) error {
 		return nil
 	}
 	cl := &redirectCleanup{}
+	// `exec > >(cmd)`：fd 留给 shell，内层 producer 的寿命也就到脚本结束，
+	// 不能跟着本条命令的帧收摊（否则 tee/cat 会在后续命令写入之前就被收掉）。
+	r.procSubPersist = true
+	defer func() { r.procSubPersist = false }()
 	for _, redir := range cmd.Redirs {
 		if err := r.applyRedirect(r.IO, redir, cl); err != nil {
 			return err
+		}
+	}
+	// `exec > >(cmd)` 打开的 FIFO 写端由 shell 持有（不进 cl，fd 要留给后续命令）：
+	// 把它交给实体，脚本结束时先关它，内层才拿到干净的 EOF 自行退出。
+	for _, f := range cl.files {
+		for _, ps := range r.rootProcSubs {
+			if ps.out && ps.path == f.Name() {
+				ps.adoptShellWriter(f)
+			}
 		}
 	}
 	return nil

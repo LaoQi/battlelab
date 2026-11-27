@@ -156,6 +156,24 @@ func resolveWord(w *Word, depth int, parent *List) error {
 			}
 			seg.Sub = list
 			mergeWarnings(parent, list.Warnings)
+		case SegProcSub:
+			if seg.Sub != nil {
+				continue
+			}
+			if depth >= maxNestDepth {
+				return &SyntaxError{
+					Msg:   "进程替换嵌套过深（上限 " + itoa(maxNestDepth) + " 层）",
+					Token: seg.Text,
+					Line:  "进程替换嵌套超过 " + itoa(maxNestDepth) + " 层",
+					Pos:   seg.Pos,
+				}
+			}
+			list, err := parseAt(seg.Inner, depth+1)
+			if err != nil {
+				return err
+			}
+			seg.Sub = list
+			mergeWarnings(parent, list.Warnings)
 		case SegArith:
 			if seg.Arith != nil {
 				continue

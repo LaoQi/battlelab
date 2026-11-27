@@ -31,6 +31,10 @@ type platformOps struct {
 	SetProcessGroup  func(*exec.Cmd)
 	KillProcessGroup func(pid int, sig int) error
 	CanReap          bool
+	// Mkfifo 创建命名管道（FIFO，权限 mode）。nil 表示该平台**不支持进程替换**：
+	// 解释器对 `<(...)`/`>(...)` 直接报 UnsupportedError（Windows 就是这一档）。
+	// 不支持时不做任何退化替代——bash 自己的降级路线也只有 FIFO 与 /dev/fd 两种。
+	Mkfifo func(name string, mode uint32) error
 }
 
 func fillPlatform(p platformOps) platformOps {

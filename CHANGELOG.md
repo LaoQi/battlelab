@@ -1,3 +1,29 @@
+## 2026-11-27 feat(vbash): 进程替换 `<()` / `>()`（POSIX 走 FIFO，Windows 显式报错）
+
+`vbash-plan.md` §3.5 定的实施目标落地。真实语料 64 处 / 41 次 `run_shell` 调用
+（`diff`/`comm`/`paste <(...)` 28 次、`sha256sum -c <(...)` 11 次、`>(...)` 9 次），
+原来报 `UnsupportedError` 会让模型把整条命令重写。
+
+- **执行机制 = FIFO**（bash 在没有 `/dev/fd` 时的同一条降级路线）：解释器 `mkfifo` 在系统临时目录
+  造命名管道（`vbash-ps-<pid>-<序号>`，0600），把**路径**交给消费者，内层命令在 goroutine 里读写。
+  不落盘，消费者拿到的仍是管道语义（同样不可 seek）
+- **外部程序与解释器自己消费走同一条路**：`diff <(a) <(b)`、`comm -23 <(…) <(…)`、`wc -l < <(cmd)`、
+  `read x < <(cmd)`、`while read l; do …; done < <(cmd)`（producer 撑过整个循环体）
+- **`>(...)` 纳入**：`echo hi > >(cat)`、`tee >(cat) < <(…)` 可用；`exec > >(tee log)` 的内层
+  活到**脚本结束**（帧级/脚本级两套收摊）
+- **平台分叉显式**：`platformOps.Mkfifo` 是生产代码里的硬开关——POSIX 填 `syscall.Mkfifo`，
+  Windows 显式 `nil`，`<(...)`/`>(...)` 在**展开期**报 `UnsupportedError`，不做普通文件降级
+- **词内拼接报错**：`x<(a)` / `<(a)x` / `x=<(a)` 解析期 `SyntaxError`（退出码 2、零执行），
+  不再静默拆成两个参数；lexer 为此记住上一个单词的结束下标
+- **收摊纪律**（都是实测踩出来的）：`>(...)` 先放写端等 EOF 再取消（先 cancel 会连命令都起不来）；
+  FIFO 的 fd 必须显式 `SetNonblock(false)`（`os.File.Fd()` 不会帮你恢复阻塞，否则子进程读 `EAGAIN`）；
+  内层的 stdout/stderr 取**展开那一刻**的 IO（否则 `exec > >(tee)` 会无限回灌）；
+  跨 goroutine 不关 `*os.File`（会与 `os/exec` 的 `Fd()` 竞争，`-race` 可稳定撞出）
+- 测试：`procsub_posix_test.go`（7 组用例 + 无残留管道断言）、`procsub_nofifo_test.go`（Windows 报错）、
+  `parse_invariant_test.go` 补 `SegProcSub`
+- 文档：`vbash-plan.md` §3.5 改定稿（P-1/P-2/P-3）、`vbash-capability.md` §3.1/§3.2/§3.3/§3.3.2 同步、
+  `vbash-impl.md` 新增 S12
+
 ## 2026-11-27 docs(vbash): 进程替换回归「实施目标」口径（撤销 §3.4「不做」）
 
 进程替换 `<()`/`>()` 在 `vbash-plan.md` §3.4 一直被列为「明确不做」，但它是后来定下的

@@ -85,6 +85,7 @@ const (
 	SegBraced
 	SegArith
 	SegCmdSub
+	SegProcSub
 )
 
 func (k SegmentKind) String() string {
@@ -97,6 +98,8 @@ func (k SegmentKind) String() string {
 		return "$((...))"
 	case SegCmdSub:
 		return "$(...)"
+	case SegProcSub:
+		return "进程替换"
 	}
 	return "字面"
 }
@@ -112,6 +115,8 @@ type Segment struct {
 	Sub   *List
 	// FileSub 非空表示 $() 体内是纯文件替换（$(<file)），值为文件名，执行期直接读文件。
 	FileSub string
+	// ProcOut 只在 SegProcSub 上有意义：真 = `>(...)`（消费者写入），假 = `<(...)`。
+	ProcOut bool
 	// Arith 是 $(( … )) 的表达式 AST，由解析期填好；执行期不得再解析 Inner。
 	Arith *arithNode
 	// Param 是 ${…} 的解析结果（操作数已递归解析成 Word），同样由解析期填好。

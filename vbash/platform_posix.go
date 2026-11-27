@@ -26,6 +26,7 @@ func posixPlatform() platformOps {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		},
 		CanReap: true,
+		Mkfifo:  syscall.Mkfifo,
 		KillProcessGroup: func(pid, sig int) error {
 			if pid <= 0 {
 				return os.ErrProcessDone

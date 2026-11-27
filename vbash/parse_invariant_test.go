@@ -88,6 +88,8 @@ func TestParseResolvesAllSegments(t *testing.T) {
 			echo "${k#1}"
 		done
 		while [ -z "$(echo w)" ]; do break; done
+		echo <(echo ps) >(echo ps)
+		cat <(echo $(echo nested)) 2>/dev/null
 		echo "${l/a/b}" "${m^^}" "${!n}"
 	`
 	list, err := Parse(src)
@@ -109,6 +111,10 @@ func TestParseResolvesAllSegments(t *testing.T) {
 			case SegArith:
 				if seg.Arith == nil {
 					bad = append(bad, "未解析的 $(( ))："+seg.Text)
+				}
+			case SegProcSub:
+				if seg.Sub == nil {
+					bad = append(bad, "未解析的进程替换："+seg.Text)
 				}
 			}
 		}

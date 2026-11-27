@@ -30,6 +30,10 @@ var plat = fillPlatform(platformOps{
 	DriveOf:      windowsDriveOf,
 	SignalName:   windowsSignalName,
 	ExitCode:     windowsExitCode,
+	// 进程替换：Windows 没有 FIFO（`syscall.Mkfifo` 不存在），也没有能被
+	// msys coreutils 与原生工具共同按名字打开的「名字→流」形态。故 Mkfifo 留 nil，
+	// `<(...)`/`>(...)` 在本平台直接报 UnsupportedError（显式失败，不做普通文件降级）。
+	Mkfifo: nil,
 })
 
 func windowsFromHost(s string) string {

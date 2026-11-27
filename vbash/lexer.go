@@ -14,6 +14,9 @@ type lexer struct {
 	pendingStart bool
 	expectDelim  *delimExpect
 	warns        []Warning
+	// wordEnd 是上一个 TokWord 结束处的源码下标，用于判断 `<(`/`>(` 是否紧贴着
+	// 前一个单词（词内拼接不支持，见 readProcSubWord）；-1 表示上一个 token 不是单词。
+	wordEnd int
 }
 
 // maxWarnings 是单次解析输出的提示上限（词法阶段与子 List 合并共用），
@@ -32,7 +35,7 @@ type delimExpect struct {
 }
 
 func newLexer(src string) *lexer {
-	return &lexer{src: []rune(normalizeNewlines(src)), line: 1, col: 1}
+	return &lexer{src: []rune(normalizeNewlines(src)), line: 1, col: 1, wordEnd: -1}
 }
 
 func normalizeNewlines(s string) string {
@@ -117,7 +120,19 @@ func (l *lexer) skipBlanks() {
 	}
 }
 
+// Next 包一层只为记住上一个单词的结束位置：进程替换必须能判断自己是否紧贴着
+// 前一个单词（`x<(a)` 这种词内拼接不支持，见 readProcSubWord）。
 func (l *lexer) Next() (Token, error) {
+	tok, err := l.next()
+	if err == nil && tok.Kind == TokWord {
+		l.wordEnd = l.i
+	} else {
+		l.wordEnd = -1
+	}
+	return tok, err
+}
+
+func (l *lexer) next() (Token, error) {
 	if l.expectDelim != nil {
 		exp := l.expectDelim
 		l.expectDelim = nil
@@ -143,6 +158,10 @@ func (l *lexer) Next() (Token, error) {
 		return Token{Kind: TokNewline, Text: "\n", Pos: start, End: l.pos()}, nil
 	case '#':
 		return l.readComment(start), nil
+	}
+
+	if (r == '<' || r == '>') && l.peekAt(1) == '(' {
+		return l.readProcSubWord(start, l.i == l.wordEnd)
 	}
 
 	if construct, hint, ok := unsupportedOp(l.src[l.i:]); ok {
@@ -248,8 +267,6 @@ var unsupportedOps = []opPrefix{
 	{";&", "';' '&' 分支结束符", "改用 ';;'"},
 	{"|&", "管道符号 '|&'（合并 stderr）", "改用 2>&1 |"},
 	{"<<<", "here-string '<<<'", "改用 << heredoc"},
-	{"<(", "进程替换 '<(...)'", "改用 $(...) 与临时文件"},
-	{">(", "进程替换 '>(...)'", "改用 $(...) 与临时文件"},
 	{"((", "算术命令 '((...))'", "改用 $((...)) 展开"},
 }
 
@@ -596,6 +613,83 @@ func (l *lexer) readArith(w *wordBuilder, pos Pos) error {
 		b.WriteRune(r)
 	}
 	return &SyntaxError{Msg: "$(( 未闭合", Pos: start}
+}
+
+// readProcSubWord 读进程替换 `<(...)` / `>(...)`。
+//
+// 与 bash 的差异（有意）：它只能作为**独立单词**出现。`x<(a)` 这类词内拼接不支持，
+// 因为它要求 `<`/`>` 不再是元字符，会把整个词法层的边界假设推翻；语料里 0 次。
+func (l *lexer) readProcSubWord(start Pos, glued bool) (Token, error) {
+	if glued {
+		return Token{}, &SyntaxError{
+			Msg: "进程替换只能作为独立单词：前面紧贴着单词字符",
+			Pos: start,
+		}
+	}
+	out := l.advance() == '>'
+	l.advance() // '('
+	var b strings.Builder
+	depth := 0
+	quote := rune(0)
+	for !l.eof() {
+		r := l.advance()
+		if quote != 0 {
+			b.WriteRune(r)
+			if r == quote {
+				quote = 0
+			} else if r == '\\' && quote == '"' && !l.eof() {
+				b.WriteRune(l.advance())
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+		case '(':
+			depth++
+			if depth > maxNestDepth {
+				return Token{}, &SyntaxError{Msg: "括号嵌套过深（上限 " + itoa(maxNestDepth) + " 层）", Pos: start}
+			}
+		case ')':
+			if depth == 0 {
+				inner := b.String()
+				text := "<(" + inner + ")"
+				if out {
+					text = ">(" + inner + ")"
+				}
+				if !l.eof() && !isMeta(l.peek()) {
+					return Token{}, &SyntaxError{
+						Msg: "进程替换只能作为独立单词：" + text + " 之后不能紧跟 '" + string(l.peek()) + "'",
+						Pos: start,
+					}
+				}
+				w := newWordBuilder(ModeUnquoted, start)
+				w.segment(SegProcSub, text, inner, start)
+				w.segs[len(w.segs)-1].ProcOut = out
+				w.mark()
+				return Token{
+					Kind: TokWord,
+					Text: w.text.String(),
+					Pos:  start,
+					End:  l.pos(),
+					segs: w.finish(),
+				}, nil
+			}
+			depth--
+		case '\\':
+			b.WriteRune(r)
+			if !l.eof() {
+				b.WriteRune(l.advance())
+			}
+			continue
+		}
+		b.WriteRune(r)
+	}
+	msg := "<( 未闭合"
+	if out {
+		msg = ">( 未闭合"
+	}
+	return Token{}, &SyntaxError{Msg: msg, Pos: start}
 }
 
 func (l *lexer) readCmdSub(w *wordBuilder, pos Pos) error {

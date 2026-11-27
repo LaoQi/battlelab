@@ -169,6 +169,15 @@ func (x *expansion) applySegment(st *fieldState, seg Segment) error {
 		}
 		st.putSplit(text, x.env.IFS())
 		return nil
+	case SegProcSub:
+		// 展开结果是**一个**不参与 IFS 分词、不参与 glob 的绝对路径（bash 同样如此：
+		// 进程替换永远产出单个字段，即便路径里有空格）。
+		path, err := x.runs.procSubstitution(seg)
+		if err != nil {
+			return err
+		}
+		st.put(path, true)
+		return nil
 	}
 	return nil
 }
