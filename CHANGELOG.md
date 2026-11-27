@@ -1,3 +1,31 @@
+## 2026-11-27 fix(vbash): 重定向 fd 号生效、子 shell IO 隔离与失败语义
+
+上一轮 AST 收口时登记的遗留缺陷（P0/P1/P2 六项）集中修完。全部先与真 bash 5.3
+（`LC_ALL=C`）逐条对照再改，诊断文案也照抄。
+
+- **P0-1 `exec N< f` 不再劫持 fd 0**：`IO` 增输入侧 fd 表（`ExtraIn` + `reader`/`withReader`），
+  `applyRedirect` 的输入类重定向一律按 `redir.Fd` 落地；配套 `read -u N`（坏 fd 打
+  `read: N: invalid file descriptor: Bad file descriptor`）与 `<&N` 按方向复制
+- **P0-2 子 shell 的 IO 隔离**：`runSubshell` 先 `io.clone()`，`( exec > f )` 不再污染父 shell
+  （进程替换的硬前置）
+- **P1 歧义重定向不再静默中止脚本**：目标为空或多字段时打 `<目标原文>: ambiguous redirect`
+  并返回 `errRedirectFailed`——该命令 status 1、脚本继续（原来整份脚本静默中止且无诊断；
+  空目标那条还把操作符 `>` 错当成了目标名）
+- **P1 `<>` 可用**：改为 `O_CREATE|O_RDWR`（原来走了写路径并 `O_TRUNC`，一开就把文件清空），
+  读端与写端指向同一个 `*os.File`
+- **P2 函数定义上的重定向**：解析期把 `f() { …; } > log` 的重定向从**体内 Command** 上移到
+  `FuncDef.Redirs`（原来被体的 `parseCommand` 吞掉后丢弃），`callFunc` 按每次调用套用
+  （`>` 每次截断、`>>` 每次追加），失败只让这次调用失败
+- **P2 `set -C`（noclobber）**：`>` 用 `O_EXCL` 拒绝覆盖已存在文件（诊断
+  `<目标>: cannot overwrite existing file`），`>|`/`>>`/`&>` 的 `/dev/null` 不受限；`set -o` 清单补 `noclobber`
+- 顺带：`<&file` 按读打开（原来一律按写打开）、`&> f` 在 noclobber 下同样受检、
+  `/dev/null` 的 `&>` 不再真的去开设备
+- 新增 `vbash/redirect_fd_test.go`（9 组）：高位 fd 输入、坏 fd 诊断、子 shell 不泄漏、
+  歧义重定向继续执行、`<>` 不截断、函数定义重定向的截断/追加载荷、noclobber 四种放行/拒绝
+- 验证：`go test ./...`、`-race`、`make cross`、tanya 与 ivan 全仓测试全绿；
+  `make vbash-check` **295/295 golden 零变动**；自建 bash 差分新增 46 例
+  （重定向 28 + fd 复制 18）**全部一致**，`${…}`/heredoc 两组回归无变化
+
 ## 2026-11-27 refactor(vbash): 解析/求值分层收口（第 2–5 步，执行期不再解析源码）
 
 继续上一条：把 `$(( … ))` 之外的三处「执行期解析」一并搬到 `Parse`——`${…}` 的操作数、

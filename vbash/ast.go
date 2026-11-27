@@ -106,7 +106,9 @@ type CondClause struct {
 type FuncDef struct {
 	Name string
 	Body *Command
-	Pos  Pos
+	// Redirs 是挂在函数定义上的重定向（`f() { …; } > log`），每次调用时套用。
+	Redirs []*Redirect
+	Pos    Pos
 }
 
 type Assign struct {

@@ -9,12 +9,16 @@ import (
 	"syscall"
 )
 
+// IO 是执行期的 fd 表：0/1/2 走 In/Out/Err 快路径，3 以上分读/写两张表
+// （Extra = 可写，ExtraIn = 可读）。Shut 记录被 `n<&-`/`n>&-` 关掉的 fd——
+// 「关掉」与「没设过」不同：前者对 fd 的操作必须报 Bad file descriptor。
 type IO struct {
-	In    io.Reader
-	Out   io.Writer
-	Err   io.Writer
-	Extra map[int]io.Writer
-	Shut  map[int]bool
+	In      io.Reader
+	Out     io.Writer
+	Err     io.Writer
+	Extra   map[int]io.Writer
+	ExtraIn map[int]io.Reader
+	Shut    map[int]bool
 }
 
 func (x *IO) closed(fd int) bool {
@@ -44,6 +48,35 @@ func (x *IO) writer(fd int) (io.Writer, bool) {
 	}
 	w, ok := x.Extra[fd]
 	return w, ok
+}
+
+// reader 返回 fd 的读取端。fd 0 恒有读取端（未注入视作空输入），3 以上不存在即 false。
+func (x *IO) reader(fd int) (io.Reader, bool) {
+	if x.closed(fd) {
+		return nil, false
+	}
+	if fd == 0 {
+		return x.input(), true
+	}
+	if x.ExtraIn == nil {
+		return nil, false
+	}
+	r, ok := x.ExtraIn[fd]
+	return r, ok
+}
+
+func (x *IO) withReader(fd int, r io.Reader) {
+	if x.Shut != nil {
+		delete(x.Shut, fd)
+	}
+	if fd == 0 {
+		x.In = r
+		return
+	}
+	if x.ExtraIn == nil {
+		x.ExtraIn = map[int]io.Reader{}
+	}
+	x.ExtraIn[fd] = r
 }
 
 func (x *IO) withWriter(fd int, w io.Writer) {
@@ -81,6 +114,9 @@ func (x *IO) shutFd(fd int) {
 		if x.Extra != nil {
 			delete(x.Extra, fd)
 		}
+		if x.ExtraIn != nil {
+			delete(x.ExtraIn, fd)
+		}
 	}
 	if x.Shut == nil {
 		x.Shut = map[int]bool{}
@@ -97,12 +133,20 @@ type errWriter struct{ fd int }
 func (w errWriter) Write([]byte) (int, error) { return 0, closedFdError{w.fd} }
 
 func (x *IO) extraFds() []int {
-	if len(x.Extra) == 0 {
+	if len(x.Extra) == 0 && len(x.ExtraIn) == 0 {
 		return nil
 	}
-	out := make([]int, 0, len(x.Extra))
+	seen := map[int]bool{}
+	out := make([]int, 0, len(x.Extra)+len(x.ExtraIn))
 	for fd := range x.Extra {
-		if fd >= 3 {
+		if fd >= 3 && !seen[fd] {
+			seen[fd] = true
+			out = append(out, fd)
+		}
+	}
+	for fd := range x.ExtraIn {
+		if fd >= 3 && !seen[fd] {
+			seen[fd] = true
 			out = append(out, fd)
 		}
 	}
@@ -134,6 +178,12 @@ func (x *IO) clone() *IO {
 		c.Extra = make(map[int]io.Writer, len(x.Extra))
 		for k, v := range x.Extra {
 			c.Extra[k] = v
+		}
+	}
+	if len(x.ExtraIn) > 0 {
+		c.ExtraIn = make(map[int]io.Reader, len(x.ExtraIn))
+		for k, v := range x.ExtraIn {
+			c.ExtraIn[k] = v
 		}
 	}
 	return c

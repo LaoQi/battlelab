@@ -3,6 +3,46 @@
 > 配套 `docs/vbash-plan.md`（范围与决策）。本文只记**实施过程中的偏差与自定决策**，
 > 按阶段（S1…S8）分节，每节记录：做了什么、与规划不一致处、为什么。
 
+## S11 重定向 fd 语义与失败语义（2026-11-27）
+
+**动机**：AST 收口那一轮把「源代码不再在执行期解析」做干净了，但重定向层的**运行时语义**
+还留着几个静默错误——它们不会报错、只在结果上偏离 bash，属于最难被调用方发现的一类。
+
+### 产出
+
+| 文件 | 内容 |
+|---|---|
+| `vbash/io.go` | `ExtraIn map[int]io.Reader` + `reader`/`withReader`；`shutFd`/`clone`/`extraFds` 覆盖输入侧；`IO` 加结构注释（0/1/2 快路径 + 3+ 双表 + `Shut`） |
+| `vbash/redirect.go` | 输入类重定向按 `redir.Fd` 落地；`<>` 走 `O_RDWR`；`<&`/`>&` 按方向取源；歧义重定向改「诊断 + `errRedirectFailed`」；noclobber；拆出 `applyRedirectList` |
+| `vbash/runner.go` | `Runner.NoClobber` |
+| `vbash/runner_group.go` | `runSubshell` 先 clone IO；`funcDef.redirs` + `callFunc` 调用时套用 |
+| `vbash/parser.go` | `tryFuncDef` 把重定向从体内 Command 上移到 `FuncDef.Redirs`；解析期一并解析这些目标 |
+| `vbash/builtin.go` | `set -C`/`-o noclobber`、`set -o` 清单补一行、`read -u N` |
+| `vbash/redirect_fd_test.go`（新） | 9 组用例守住上述语义 |
+
+### 关键设计点
+
+- **`Shut` 与「没设过」必须区分**：`exec 3<&-` 之后对 fd 3 的任何操作都要报
+  `Bad file descriptor`，而「从未设过的 fd 3」在 `read -u 3` 下报的是
+  `read: 3: invalid file descriptor: Bad file descriptor`（bash 两种文案不同）。
+- **复制按方向取源**：`>&N` 找写侧（`writer(N)`）、`<&N` 找读侧（`reader(N)`）；
+  原来一律找写侧，导致 `3<&0` 这类读侧复制只能碰运气。`<&file` 这种「非数字目标」bash
+  按**读**打开，`>&file` 按写打开。
+- **子 shell 只隔离 fd 表绑定，不隔离句柄**：clone 复制的是「哪个 fd 指向谁」，
+  `*os.File` 本身共享（偏移共享，与 bash 一致）。这条同时是进程替换的前置条件。
+- **函数定义上的重定向属于定义、不属于体**：解析器原先让体的 `parseCommand` 把
+  `> log` 收进体内 Command 的 `Redirs`，执行函数体时又不看它，于是静默丢弃。上移到
+  `FuncDef.Redirs` 后，解析期也要解析它们的目标（`f() { …; } > "$(date).log"`）。
+- **noclobber 只拦「截断已存在的普通文件」**：`O_EXCL` + 先判 `/dev/null`，
+  `>|`/`>>`/`&>>` 不参与，与 bash 的边界一致。
+
+### 验收
+
+- 与真 bash 5.3（`LC_ALL=C.UTF-8`）差分 46 例（重定向语义 28 + fd 复制/关闭 18）：**全部一致**
+- `make vbash-check` **295/295 golden 零变动**（本轮语义修正都没被基准覆盖，说明这些是基准盲区）
+- `go test ./...`、`go test -race ./vbash/`、`make cross`、tanya/ivan 全仓测试全绿
+- 未做（有意）：`PIPESTATUS`（需要数组）、外部程序的 fd 3+ 传递（要动宿主 stdio 协议）
+
 ## S10 解析/求值分层收口（2026-11-27，原规划无此阶段）
 
 **动机**：`Parse` 是纯函数，但长期不是源码的唯一入口——`$(( … ))`、`${…}` 的操作数、

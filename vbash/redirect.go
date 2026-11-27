@@ -30,12 +30,17 @@ func (r *Runner) applyExecRedirects(cmd *Command) error {
 }
 
 func (r *Runner) applyRedirects(cmd *Command, base *IO) (*IO, func(), error) {
-	if len(cmd.Redirs) == 0 {
+	return r.applyRedirectList(cmd.Redirs, base)
+}
+
+// applyRedirectList 在一份独立 IO 上套用一组重定向（命令上的、或函数定义上的）。
+func (r *Runner) applyRedirectList(redirs []*Redirect, base *IO) (*IO, func(), error) {
+	if len(redirs) == 0 {
 		return base, nil, nil
 	}
 	io := base.clone()
 	cl := &redirectCleanup{}
-	for _, redir := range cmd.Redirs {
+	for _, redir := range redirs {
 		if err := r.applyRedirect(io, redir, cl); err != nil {
 			cl.close()
 			return nil, nil, err
@@ -64,11 +69,11 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 		if err != nil {
 			return err
 		}
-		if len(fields) == 0 {
-			return runtimeErrf(redir.Pos, "%s: ambiguous redirect", redir.Op.String())
-		}
-		if len(fields) > 1 {
-			return runtimeErrf(redir.Pos, "%s: ambiguous redirect", redir.Target.Text)
+		// 歧义重定向在 bash 里只让**这条命令**失败（status 1，脚本继续），
+		// 且诊断打的是重定向目标的源码原文（`$v` 而非展开后的 `a b`）。
+		if len(fields) != 1 {
+			r.diagf(r.IO.Err, redir.Pos, "%s: ambiguous redirect", redir.Target.Text)
+			return errRedirectFailed
 		}
 		target = fields[0]
 	}
@@ -78,7 +83,15 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 		if redir.Op == OpAndDGreat {
 			flags |= os.O_APPEND
 		} else {
+			if r.NoClobber && !isDevNull(target) {
+				flags |= os.O_EXCL
+			}
 			flags |= os.O_TRUNC
+		}
+		if isDevNull(target) {
+			io.withWriter(1, devNull())
+			io.withWriter(2, devNull())
+			return nil
 		}
 		f, err := os.OpenFile(r.hostPath(target), flags, 0o666)
 		if err != nil {
@@ -99,12 +112,32 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			return nil
 		}
 		if n, ok := numericName(target); ok {
+			if redir.Op == OpLessAmp {
+				src, found := io.reader(n)
+				if !found {
+					r.diagf(r.IO.Err, redir.Pos, "%s: Bad file descriptor", target)
+					return errRedirectFailed
+				}
+				io.withReader(fd, src)
+				return nil
+			}
 			src, found := io.writer(n)
 			if !found {
 				r.diagf(r.IO.Err, redir.Pos, "%s: Bad file descriptor", target)
 				return errRedirectFailed
 			}
 			io.withWriter(fd, src)
+			return nil
+		}
+		// 非数字目标：bash 按方向把词当文件名打开（`<&file` 读、`>&file` 写）。
+		if redir.Op == OpLessAmp {
+			f, err := os.Open(r.hostPath(target))
+			if err != nil {
+				r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
+				return errRedirectFailed
+			}
+			cl.files = append(cl.files, f)
+			io.withReader(fd, f)
 			return nil
 		}
 		f, err := os.OpenFile(r.hostPath(target), os.O_CREATE|os.O_WRONLY, 0o666)
@@ -117,7 +150,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 		return nil
 	case OpLess:
 		if isDevNull(target) {
-			io.In = emptyReader()
+			io.withReader(fd, emptyReader())
 			return nil
 		}
 		f, err := os.Open(r.hostPath(target))
@@ -126,7 +159,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			return errRedirectFailed
 		}
 		cl.files = append(cl.files, f)
-		io.In = f
+		io.withReader(fd, f)
 		return nil
 	case OpDLess, OpDLessDash:
 		body := target
@@ -137,14 +170,36 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			}
 			body = expanded
 		}
-		io.In = stringReader(body)
+		io.withReader(fd, stringReader(body))
 		return nil
-	case OpGreat, OpDGreat, OpClobber, OpLessGreat:
+	case OpLessGreat:
+		// `<>` 同时读写同一文件：不截断，读端与写端指向同一个 *os.File（共享偏移，
+		// 与 bash 一样「先读后写」在同一位置上交替）。
+		if isDevNull(target) {
+			io.withReader(fd, emptyReader())
+			io.withWriter(fd, devNull())
+			return nil
+		}
+		f, err := os.OpenFile(r.hostPath(target), os.O_CREATE|os.O_RDWR, 0o666)
+		if err != nil {
+			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
+			return errRedirectFailed
+		}
+		cl.files = append(cl.files, f)
+		io.withReader(fd, f)
+		io.withWriter(fd, f)
+		return nil
+	case OpGreat, OpDGreat, OpClobber:
 		flags := os.O_CREATE | os.O_WRONLY
 		switch redir.Op {
 		case OpDGreat:
 			flags |= os.O_APPEND
 		default:
+			// `set -C`（noclobber）只禁截断已存在的普通文件，`>|` 与 `>>` 不受限，
+			// /dev/null 一类的设备也照旧可写（bash 语义）。
+			if r.NoClobber && redir.Op == OpGreat && !isDevNull(target) {
+				flags |= os.O_EXCL
+			}
 			flags |= os.O_TRUNC
 		}
 		if isDevNull(target) {
@@ -153,6 +208,10 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 		}
 		f, err := os.OpenFile(r.hostPath(target), flags, 0o666)
 		if err != nil {
+			if r.NoClobber && os.IsExist(err) {
+				r.diagf(r.IO.Err, redir.Pos, "%s: cannot overwrite existing file", target)
+				return errRedirectFailed
+			}
 			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 			return errRedirectFailed
 		}

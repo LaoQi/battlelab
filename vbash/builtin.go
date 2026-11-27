@@ -506,6 +506,8 @@ func (r *Runner) setOption(name string, on bool, io *IO, pos Pos) error {
 		r.Env.NounSet = on
 	case "x", "xtrace":
 		r.XTrace = on
+	case "C", "noclobber":
+		r.NoClobber = on
 	case "pipefail":
 		r.PipeFail = on
 	default:
@@ -538,6 +540,7 @@ func (r *Runner) printOptions(io *IO, on bool) {
 		on   bool
 	}{
 		{"errexit", r.ErrExit},
+		{"noclobber", r.NoClobber},
 		{"nounset", r.Env.NounSet},
 		{"pipefail", r.PipeFail},
 		{"xtrace", r.XTrace},
@@ -619,10 +622,26 @@ func statusArg(r *Runner, argv []string, io *IO, pos Pos, name string) (int, sta
 func builtinRead(r *Runner, argv []string, io *IO, pos Pos) (int, error) {
 	args := argv[1:]
 	raw := false
+	fd := 0
 	names := []string{}
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "-r" {
 			raw = true
+			continue
+		}
+		// `read -u N`：从 fd N 读（N 通常是 `exec N< f` 装上的输入侧高位 fd）。
+		if a == "-u" && i+1 < len(args) {
+			if n, ok := parseInt(args[i+1]); ok {
+				fd = n
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-u") && len(a) > 2 {
+			if n, ok := parseInt(a[2:]); ok {
+				fd = n
+			}
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
@@ -633,14 +652,15 @@ func builtinRead(r *Runner, argv []string, io *IO, pos Pos) (int, error) {
 	if len(names) == 0 {
 		names = []string{"REPLY"}
 	}
-	if io.closed(0) {
-		r.diagfName(io.Err, pos, "read", "0: Bad file descriptor")
+	src, ok := io.reader(fd)
+	if !ok {
+		r.diagfName(io.Err, pos, "read", "%d: invalid file descriptor: Bad file descriptor", fd)
 		for _, name := range names {
 			r.Env.Set(name, "", false)
 		}
 		return 1, nil
 	}
-	line, err := readLine(io.input())
+	line, err := readLine(src)
 	if err != nil && line == "" {
 		for _, name := range names {
 			r.Env.Set(name, "", false)

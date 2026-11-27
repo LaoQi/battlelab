@@ -38,6 +38,14 @@ func walkWords(list *List, fn func(Word)) {
 					}
 				}
 				walkWords(cmd.Group, fn)
+				for _, r := range funcRedirs(cmd) {
+					fn(r.Target)
+					if r.Heredoc != nil {
+						for _, seg := range r.Heredoc.Segments {
+							fn(Word{Segments: []Segment{seg}})
+						}
+					}
+				}
 				if cmd.Func != nil && cmd.Func.Body != nil {
 					one := &List{Items: []*ListItem{{AndOr: &AndOr{Pipes: []*PipeItem{
 						{Pipeline: &Pipeline{Commands: []*Command{cmd.Func.Body}}}}}}}}
@@ -143,4 +151,11 @@ func TestParamOperandIsData(t *testing.T) {
 	if want := "$(echo hi)\na b\n"; got.stdout != want {
 		t.Errorf("输出为 %q，期望 %q", got.stdout, want)
 	}
+}
+
+func funcRedirs(cmd *Command) []*Redirect {
+	if cmd.Func == nil {
+		return nil
+	}
+	return cmd.Func.Redirs
 }

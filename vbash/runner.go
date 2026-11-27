@@ -37,7 +37,9 @@ type Runner struct {
 	loopNest      int
 	PipeFail      bool
 	XTrace        bool
-	noArgvHost    bool
+	// NoClobber 是 `set -C`（noclobber）：`> 已存在文件` 失败，`>|` 与 `>>` 不受限。
+	NoClobber  bool
+	noArgvHost bool
 }
 
 // CmdState 描述一条外部命令相对终端的处境，随 ConfigureCmd 一起交给实现方。
@@ -385,7 +387,7 @@ func (r *Runner) runCommand(cmd *Command, io *IO) (int, error) {
 		return r.runCompound(cmd.Compound, io2)
 	}
 	if cmd.Func != nil {
-		r.registerFunc(cmd.Func.Name, cmd.Func.Body)
+		r.registerFunc(cmd.Func)
 		r.Env.SetStatus(0)
 		return 0, nil
 	}

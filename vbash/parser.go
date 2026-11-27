@@ -105,6 +105,14 @@ func resolveSubstitutions(list *List, depth int) error {
 					if err := resolveSubstitutions(cmd.Func.Body.Group, depth); err != nil {
 						return err
 					}
+					for _, r := range cmd.Func.Redirs {
+						if err := resolveWord(&r.Target, depth, list); err != nil {
+							return err
+						}
+						if err := resolveHeredoc(r.Heredoc, depth, list); err != nil {
+							return err
+						}
+					}
 				}
 				if cmd.Compound != nil {
 					if err := resolveCompound(cmd.Compound, depth); err != nil {
@@ -836,7 +844,11 @@ func (p *parser) tryFuncDef(cmd *Command) (bool, error) {
 	if body.Group == nil {
 		return false, &SyntaxError{Msg: "函数体须为 { } 或 ( ) 分组", Pos: tok.Pos}
 	}
-	cmd.Func = &FuncDef{Name: name, Body: body, Pos: tok.Pos}
+	// `f() { …; } > log` 的重定向会被体那层 parseCommand 吞进 body.Redirs，
+	// 但语义上它属于**定义**（每次调用时套用），这里上移。
+	fn := &FuncDef{Name: name, Body: body, Redirs: body.Redirs, Pos: tok.Pos}
+	body.Redirs = nil
+	cmd.Func = fn
 	return true, nil
 }
 

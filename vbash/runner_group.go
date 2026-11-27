@@ -1,15 +1,23 @@
 package vbash
 
+import "errors"
+
 const maxFuncDepth = 512
 
 type funcDef struct {
 	name string
 	body *Command
+	// redirs 是定义在函数上的重定向（`f() { …; } > log`）：bash 在**每次调用**时
+	// 套用（重新打开，`>` 每次都截断），不是定义时。
+	redirs []*Redirect
 }
 
 func (r *Runner) runSubshell(list *List, io *IO) (int, error) {
+	// 子 shell 用自己的 fd 表：`( exec > f )` 不得外泄到父 shell（bash 语义）。
+	io = io.clone()
 	sub := r.branch(r.Env.Clone(), io)
 	sub.ErrExit = r.ErrExit
+	sub.NoClobber = r.NoClobber
 	code, err := sub.runList(list, io)
 	var exitReq ExitRequest
 	if err != nil && asExit(err, &exitReq) {
@@ -31,11 +39,11 @@ func asExit(err error, target *ExitRequest) bool {
 	return false
 }
 
-func (r *Runner) registerFunc(name string, body *Command) {
+func (r *Runner) registerFunc(def *FuncDef) {
 	if r.funcs == nil {
 		r.funcs = map[string]*funcDef{}
 	}
-	r.funcs[name] = &funcDef{name: name, body: body}
+	r.funcs[def.Name] = &funcDef{name: def.Name, body: def.Body, redirs: def.Redirs}
 }
 
 func (r *Runner) callFunc(name string, argv []string, io *IO, pos Pos) (int, bool, error) {
@@ -67,8 +75,19 @@ func (r *Runner) callFunc(name string, argv []string, io *IO, pos Pos) (int, boo
 		r.expn = savedExpn
 		savedEnv.SetArgs(savedArgs)
 	}()
+	// 函数定义上的重定向按调用时套用；失败只让这次调用失败（bash 语义）。
+	callIO, cleanup, err := r.applyRedirectList(fn.redirs, io)
+	if err != nil {
+		if errors.Is(err, errRedirectFailed) {
+			return 1, true, nil
+		}
+		return 1, true, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
 	r.funcDepth++
-	code, err := r.runFuncBody(fn, io)
+	code, err := r.runFuncBody(fn, callIO)
 	r.funcDepth--
 	var ret ReturnRequest
 	if err != nil {
