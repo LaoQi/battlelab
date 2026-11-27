@@ -86,7 +86,7 @@ tool, err := shell.New(shell.Config{
 | 反引号 `` `cmd` `` | `UnsupportedError`，提示改用 `$( … )` |
 | `(( … ))` 算术命令 | `UnsupportedError`，提示改用 `$(( … ))` |
 | `<<<` here-string | `UnsupportedError`，提示改用 heredoc |
-| 进程替换 `<(...)` / `>(...)` | `UnsupportedError`，提示改用 `$( … )` + 临时文件 |
+| 进程替换 `<(...)` / `>(...)` | **当前**仍报 `UnsupportedError`（提示改用 `$( … )` + 临时文件），但**已定为实施目标**，见 `docs/vbash-plan.md` §3.5——不要把它当作「永久不做」 |
 | `\|&` | `UnsupportedError`，提示改用 `2>&1 \|` |
 | `;&` / `;;&` | `UnsupportedError`（`case` 分支符） |
 | `select` / `coproc` / `time` / `function` 关键字 | `UnsupportedError` |
