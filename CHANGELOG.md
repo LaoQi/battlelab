@@ -1,3 +1,29 @@
+## 2026-11-30 fix(vbash): `[ -w ]` / `[ -r ]` / `-x` 与命令查找改用 access 语义
+
+**问题**：`-w` 只判 `mode&0o222 != 0`，与调用者身份无关，root 所有的 0755 目录（如
+`/usr/local/bin`）会被判成可写，而 euid 非 root 时实际写不进去。`-x` 与命令查找共用的 `IsExec`
+同一处毛病——`platform_posix.go` 里路径参数干脆写成 `_` 丢弃。`-r` 走 `os.Open`，对没有写端的
+FIFO 会**阻塞打开**，把解释器挂住。
+
+**改法**：`platformOps` 增 `IsAccessible(name, st, class)`（class = read/write/exec）。
+POSIX 实现为「mode 位**否决**快路径 + `access(2)` 真判据」，root 跳过否决位；`IsExec` 改为
+`!IsDir && access(X_OK)`；`test` 内建的 `-r`/`-w` 改走 `IsAccessible`（`-r` 不再打开文件）。
+Windows 侧沿用后缀判定（`PATHEXT` 语义），`-w`/`-r` 由 `fillPlatform` 的 mode 位默认实现承担
+（Go 在 Windows 上把只读属性映射为 `0444`、否则 `0666`：`-w` 与属性一致，`-r` 对普通文件恒真，
+此前是 `os.Open` 实试）；stub 平台同默认。
+
+**性能**：否决快路径实测 72 ns/op（零系统调用），真判据路径 521 ns/op（ext4；换机器绝对值差数倍，
+量级关系不变）；DrvFs 上一次
+`access` 约 0.7 ms，因此否决位必须先挡。相对一次外部命令的 fork+exec（本机 443 µs）可忽略。
+
+**语义变化**：非属主但 mode 有写位的路径不再判可写（正解）；root 特例、只读文件系统、ACL 交给内核。
+`[ -x <目录> ]` 仍为假（bash 为真）——既有语义，本次未改，已记入 `docs/vbash-capability.md` §3.5.1。
+
+**测试**：新增 `vbash/test_access_posix_test.go`（posix 标签）：非属主可写性回归、0644/0444/0200
+的读写矩阵、可执行位与目录语义、缺失路径、FIFO 不阻塞，另加两个基准（否决快路径 / 真判据）。
+**变异复验 2 处**——退回纯 mode 位判定、`-r` 退回 `os.Open`——分别由「非属主被判可写」与
+「`[ -r fifo ]` 阻塞」两个用例当场拦下。
+
 ## 2026-11-27 feat(vbash): 进程替换 `<()` / `>()`（POSIX 走 FIFO，Windows 显式报错）
 
 `vbash-plan.md` §3.5 定的实施目标落地。真实语料 64 处 / 41 次 `run_shell` 调用

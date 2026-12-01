@@ -15,7 +15,8 @@ func posixPlatform() platformOps {
 		PathSep:      ":",
 		ExecSuffixes: []string{""},
 		Argv0:        identityPath,
-		IsExec:       func(_ string, st os.FileInfo) bool { return !st.IsDir() && st.Mode()&0o111 != 0 },
+		IsExec:       func(name string, st os.FileInfo) bool { return !st.IsDir() && posixAccessible(name, st, accessExec) },
+		IsAccessible: posixAccessible,
 		SignalNumber: posixSignalNumber,
 		ExitCode:     posixExitCode,
 		SignalName:   posixSignalName,
@@ -38,6 +39,31 @@ func posixPlatform() platformOps {
 			return err
 		},
 	}
+}
+
+// posixAccessible 用 access(2) 判定「当前进程对这个文件有没有该类权限」，
+// 与 bash 的 `test -w` / `-r` / `-x` 同口径：算上属主/属组/补充组、root 特例
+// 与只读文件系统，而不只是看 mode 位里有没有那位。
+//
+// mode 位只在第一段做**否决**：非 root 的进程连该类权限位都没有，就一定没有该
+// 权限，此时不花系统调用。只有 mode 说「可能可以」时才问内核 —— 这一步在 DrvFs
+// 上约 0.7ms/次（ext4 上约 0.4µs），见 docs/vbash-capability.md。
+// root 不看否决位（mode 无写位也能写），一律交给 access。
+//
+// access(2) 用**真实** uid/gid；vbash 不 setuid，真实与有效一致，与 bash 的
+// eaccess 结果相同。
+func posixAccessible(name string, st os.FileInfo, class accessClass) bool {
+	mode, bits := uint32(0o4), st.Mode().Perm()&0o444
+	switch class {
+	case accessWrite:
+		mode, bits = 0o2, st.Mode().Perm()&0o222
+	case accessExec:
+		mode, bits = 0o1, st.Mode().Perm()&0o111
+	}
+	if os.Geteuid() != 0 && bits == 0 {
+		return false
+	}
+	return syscall.Access(name, mode) == nil
 }
 
 func posixSignalName(n int) string {

@@ -69,7 +69,7 @@ tool, err := shell.New(shell.Config{
 | **大括号展开** | `{a,b}`（可嵌套、可与前后缀拼接、可连写做笛卡尔积）、`{1..3}`/`{3..1}`/`{01..03}`/`{1..10..3}`、`{a..e..2}`、字母与负数范围；引号内与 `\{` 转义不展开 |
 | **内建命令** | `: true false echo printf cd pwd export unset set shift exit return read wait local break continue test [ kill command`（共 23 个，含 `[`） |
 | **`exec`** | `exec >f 2>&1`（无命令，**重定向持久生效**到脚本结束）、`exec <cmd> [args]`（执行该命令后不再继续，退出码取该命令）、裸 `exec` 无副作用；`-c`/`-l`/`-a name` 前缀被接受但语义简化 |
-| **`test`/`[`** | 一元 `-z -n -e -a -f -d -s -r -w -x -L -h`、二元 `= == != < > -eq -ne -lt -le -gt -ge`、`!` 取反；整数比较接受前导 `+`/`-`，**按十进制**解释（`010`=10，`0x10` 报错），非数值诊断 `[: abc: integer expected` |
+| **`test`/`[`** | 一元 `-z -n -e -a -f -d -s -r -w -x -L -h`、二元 `= == != < > -eq -ne -lt -le -gt -ge`、`!` 取反；整数比较接受前导 `+`/`-`，**按十进制**解释（`010`=10，`0x10` 报错），非数值诊断 `[: abc: integer expected`；`-r`/`-w`/`-x` 与 bash 同口径，按**当前身份**问内核（access 语义，见 §3.5） |
 | **`printf`** | `%s %c %b %q %d %i %u %o %x %X %f %F %e %E %g %G`、宽度/左对齐/零填充/`+`/` `(空格)/`#`、精度（字符串截断、整数补零、浮点小数位）、格式复用、`-v var`（写变量而非输出，坏标识符按 bash 报 `not a valid identifier`）、`\n \t \r \\ \" \a \b \f \v \e \0NNN \xHH`；无效数字按 bash 打诊断并置退出码 1 |
 | **`echo`** | `-n`、`-e`/`-E`；`-e` 下 `\c` 立即截断并抑制换行，支持 `\0NNN` 八进制、`\xHH`、`\uHHHH`、`\UHHHHHHHH` |
 | **`cd`** | `cd`（回家）、`cd -`（并打印目标）、`-L`/`-P`、维护 `PWD`/`OLDPWD` |
@@ -193,9 +193,26 @@ shell 函数调用深度上限 `maxFuncDepth = 512`，超限打
 | `$PATH` | 三平台都是 `:` 分隔（Windows 上 `;` 分隔在内部被归一）；外部程序拿到的仍是宿主形式 |
 | `~/x` | 用注入的 `Home`（`tools/shell.Config.Home`），不读环境变量 |
 | `/dev/null` | 三平台都识别；Windows 另认 `nul`（不区分大小写） |
-| `-x` / 命令查找 | POSIX 看 mode 0111；Windows 看后缀是否在 `.exe .cmd .bat .com` 内（类似 `PATHEXT`） |
+| `-x` / 命令查找 | POSIX 用 `access(X_OK)`（含属主/属组/root 特例）；Windows 看后缀是否在 `.exe .cmd .bat .com` 内（类似 `PATHEXT`） |
 | glob 匹配 | POSIX 大小写敏感；Windows 折成小写（保持宿主行为） |
 | 被信号杀 | POSIX `128+signum`；Windows 取退出码低 8 位，Ctrl-C（`0xC000013A`）记 130 |
+
+### 3.5.1 文件权限判定（`-r` / `-w` / `-x` / 命令查找）
+
+POSIX 上四者都走 `access(2)`，与 bash 的 `test -r/-w/-x` 同口径：算上属主、属组、补充组、
+root 特例（mode 无位也能读写）与只读文件系统，而不只是看 mode 里有没有那一位。
+早先只看 mode 位，`[ -w /usr/local/bin ]`（root 所有 0755）会被判成可写——调用者是普通用户时实际写不进去。
+
+**性能口径**：`mode` 位保留为**否决快路径**——非 root 时连该类权限位都没有就一定没有该权限，
+此时零系统调用（实测 72 ns/op）；只有 mode 说「可能可以」时才问一次内核（ext4 上 521 ns/op）。
+换机器绝对值会差数倍（N100 上 196 / 700 ns/op），量级关系不变。
+这一层不是过度设计：DrvFs（WSL 的 `/mnt/c`）上一次 `access` 约 0.7 ms，无谓地问会成倍放大。
+root 不看否决位，一律交给 `access`。
+
+两条既有边界（本次未改）：`[ -x <目录> ]` 仍为假（bash 为真，vbash 把目录排除在「可执行」外）；
+Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映射为 `0444`、否则 `0666`）：
+`-w` 与只读属性一致，`-r` 则对普通文件恒为真——此前是 `os.Open` 实试。
+`-r` 不再 `os.Open`，因此对 FIFO/字符设备不会阻塞打开。
 
 宿主 shell 是 pwsh/cmd 时也**允许**开启 vbash——这正是 Windows 上的目标场景，命令仍按 bash 语法书写。
 `interactive: true` 同样由解释器承担，**不回落宿主 shell**，见下节。

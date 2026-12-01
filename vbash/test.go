@@ -75,16 +75,20 @@ func unaryTest(r *Runner, op, arg string) (bool, error) {
 	case "-s":
 		st, err := os.Stat(r.hostPath(arg))
 		return err == nil && st.Size() > 0, nil
-	case "-r":
-		f, err := os.Open(r.hostPath(arg))
+	case "-r", "-w":
+		// 与 bash 同口径：按**当前身份**问内核（access 语义），而不是只看 mode 位。
+		// 早先 -w 是 `mode&0o222 != 0`，root 所有的 0755 目录会被判成「可写」；
+		// -r 走 os.Open，对 FIFO/字符设备会**阻塞打开**。
+		host := r.hostPath(arg)
+		st, err := os.Stat(host)
 		if err != nil {
 			return false, nil
 		}
-		f.Close()
-		return true, nil
-	case "-w":
-		st, err := os.Stat(r.hostPath(arg))
-		return err == nil && st.Mode().Perm()&0o222 != 0, nil
+		class := accessRead
+		if op == "-w" {
+			class = accessWrite
+		}
+		return plat.IsAccessible(host, st, class), nil
 	case "-x":
 		host := r.hostPath(arg)
 		st, err := os.Stat(host)

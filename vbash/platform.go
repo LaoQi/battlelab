@@ -7,6 +7,16 @@ import (
 	"strings"
 )
 
+// accessClass 是「以当前进程身份能不能对该文件做这件事」的类别，
+// 与 mode 位不同的是它要算上属主/属组、root 特例与只读文件系统。
+type accessClass int
+
+const (
+	accessRead accessClass = iota
+	accessWrite
+	accessExec
+)
+
 type platformOps struct {
 	DevNull      []string
 	DevNullFold  bool
@@ -18,6 +28,7 @@ type platformOps struct {
 	ToHost       func(cwd, target string) string
 	Display      func(string) string
 	IsExec       func(name string, st os.FileInfo) bool
+	IsAccessible func(name string, st os.FileInfo, class accessClass) bool
 	MatchName    func(pattern, name string) bool
 	Argv0        func(string) string
 	// Arg 把 argv[1:] 里的内部形态绝对路径翻成宿主形态；ok=false 表示原样。
@@ -64,6 +75,20 @@ func fillPlatform(p platformOps) platformOps {
 	}
 	if p.IsExec == nil {
 		p.IsExec = func(_ string, st os.FileInfo) bool { return !st.IsDir() && st.Mode()&0o111 != 0 }
+	}
+	if p.IsAccessible == nil {
+		p.IsAccessible = func(_ string, st os.FileInfo, class accessClass) bool {
+			switch class {
+			case accessRead:
+				return st.Mode()&0o444 != 0
+			case accessWrite:
+				return st.Mode()&0o222 != 0
+			case accessExec:
+				return st.Mode()&0o111 != 0
+			default:
+				return false
+			}
+		}
 	}
 	if p.Argv0 == nil {
 		p.Argv0 = identityPath
