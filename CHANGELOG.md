@@ -1,3 +1,15 @@
+## 2026-12-01 chore(deps): golang.org/x/sys v0.48.0 → v0.50.0
+
+例行升级本仓唯一的第三方依赖（`go.mod` 里另一项是标准库之外无）。`x/sys` 只被终端层用：
+`ctty/` 的 termios 与信号、控制台码页，`tools/shell/` 的 pty 与 tty 中继（`pty_linux.go`、
+`pty_darwin.go`、`ttyrelay_posix.go`）。两版之间 `unix` 子包只有新增与内部修正，本仓用到的
+`Tcgetattr`/`Tcsetattr`/`Ioctl*`/`Wait4`/`Openpty` 等签名未变，**无代码适配**，`go.sum` 随 `go mod tidy` 同步。
+
+**验证**（全部 `GOWORK=off`，走发布版依赖而非工作区）：`go build ./...`、`go vet ./...`、
+`go test ./...`（7 包全绿）、`make cross`（GOOS=darwin/windows 逐包 vet + 测试编译）、
+`make vbash-check`（295 例、总通过率 100%）。平台相关代码集中在 `ctty` 与 `tools/shell`，
+`make cross` 是本次唯一能拦住漏标的闸门，已过。
+
 ## 2026-11-30 fix(vbash): `[ -w ]` / `[ -r ]` / `-x` 与命令查找改用 access 语义
 
 **问题**：`-w` 只判 `mode&0o222 != 0`，与调用者身份无关，root 所有的 0755 目录（如
