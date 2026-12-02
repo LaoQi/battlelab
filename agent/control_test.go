@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/LaoQi/battlelab/tools/types"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +144,7 @@ func TestAgentToolConfigPath(t *testing.T) {
 		t.Errorf("config_path 输出不匹配:\n got %q\nwant %q", got, want)
 	}
 	got := invokeAgentTool(t, st, `{"action":"set","key":"config_path","value":"/tmp/other.yaml"}`)
-	if !strings.Contains(got, "只读 key") || !strings.HasPrefix(got, MsgErrPrefix) {
+	if !strings.Contains(got, "只读 key") || !strings.HasPrefix(got, types.MsgErrPrefix) {
 		t.Errorf("set config_path 应明确拒绝: %q", got)
 	}
 	if got := invokeAgentTool(t, st, `{"action":"get","key":"config_paths"}`); !strings.Contains(got, "未知 key") {
@@ -255,7 +256,7 @@ func TestAgentToolGetModels(t *testing.T) {
 	}
 
 	b := newTestAgent(t)
-	if got := invokeAgentTool(t, b, `{"action":"get","key":"models"}`); !strings.HasPrefix(got, MsgErrPrefix) {
+	if got := invokeAgentTool(t, b, `{"action":"get","key":"models"}`); !strings.HasPrefix(got, types.MsgErrPrefix) {
 		t.Errorf("无 api_key 应报错: %q", got)
 	}
 }
@@ -404,7 +405,7 @@ func TestAgentToolSetRejectsReadOnlyKeys(t *testing.T) {
 			a := newTestAgent(t)
 			orig := a.Model()
 			got := invokeAgentTool(t, a, fmt.Sprintf(`{"action":"set","key":%q,"value":"x"}`, key))
-			want := fmt.Sprintf(MsgErrPrefix+MsgControlReadOnlyKey, key, agentWritableLabel())
+			want := fmt.Sprintf(types.MsgErrPrefix+MsgControlReadOnlyKey, key, agentWritableLabel())
 			if got != want {
 				t.Errorf("只读 key 错误文本 = %q, 期望 %q", got, want)
 			}
@@ -422,14 +423,14 @@ func TestAgentToolErrors(t *testing.T) {
 		args string
 		want string
 	}{
-		{"未知 action", `{"action":"bogus","key":"model"}`, fmt.Sprintf(MsgErrPrefix+MsgControlBadAction, "bogus")},
-		{"缺 action", `{"key":"model"}`, fmt.Sprintf(MsgErrPrefix+MsgControlBadAction, "")},
-		{"缺 key", `{"action":"get"}`, fmt.Sprintf(MsgErrPrefix+MsgControlMissingKey, agentKeysLabel())},
-		{"未知 key", `{"action":"get","key":"bogus"}`, fmt.Sprintf(MsgErrPrefix+MsgControlBadKey, "bogus", agentKeysLabel())},
-		{"缺 value", `{"action":"set","key":"model"}`, fmt.Sprintf(MsgErrPrefix+MsgControlNeedValue, MsgControlModelSpec)},
-		{"空模型", `{"action":"set","key":"model","value":"   "}`, MsgErrPrefix + MsgEmptyModel},
-		{"非法 effort", `{"action":"set","key":"reasoning_effort","value":"bogus"}`, MsgErrPrefix},
-		{"坏 JSON", `{`, MsgErrPrefix},
+		{"未知 action", `{"action":"bogus","key":"model"}`, fmt.Sprintf(types.MsgErrPrefix+MsgControlBadAction, "bogus")},
+		{"缺 action", `{"key":"model"}`, fmt.Sprintf(types.MsgErrPrefix+MsgControlBadAction, "")},
+		{"缺 key", `{"action":"get"}`, fmt.Sprintf(types.MsgErrPrefix+MsgControlMissingKey, agentKeysLabel())},
+		{"未知 key", `{"action":"get","key":"bogus"}`, fmt.Sprintf(types.MsgErrPrefix+MsgControlBadKey, "bogus", agentKeysLabel())},
+		{"缺 value", `{"action":"set","key":"model"}`, fmt.Sprintf(types.MsgErrPrefix+MsgControlNeedValue, MsgControlModelSpec)},
+		{"空模型", `{"action":"set","key":"model","value":"   "}`, types.MsgErrPrefix + MsgEmptyModel},
+		{"非法 effort", `{"action":"set","key":"reasoning_effort","value":"bogus"}`, types.MsgErrPrefix},
+		{"坏 JSON", `{`, types.MsgErrPrefix},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

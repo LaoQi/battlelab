@@ -7,12 +7,6 @@ import (
 	"github.com/LaoQi/battlelab/tools/types"
 )
 
-type (
-	Tool        = types.Tool
-	Interactive = types.Interactive
-	ToolResult  = types.ToolResult
-)
-
 type toolRegistry struct {
 	tools []Tool
 }
@@ -47,7 +41,7 @@ func NewToolDef(name, desc, params string) ToolDef {
 }
 
 func interactiveOf(t Tool, argsJSON string) bool {
-	it, ok := t.(Interactive)
+	it, ok := t.(types.Interactive)
 	if !ok {
 		return false
 	}

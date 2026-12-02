@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/LaoQi/battlelab/tools/types"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -302,7 +303,7 @@ func TestInvokeCarriesMeta(t *testing.T) {
 
 func TestToolSatisfiesAgentContracts(t *testing.T) {
 	var tool agent.Tool = testShellTool(t)
-	var interactive agent.Interactive = tool.(agent.Interactive)
+	var interactive types.Interactive = tool.(types.Interactive)
 	if tool.Name() != "run_shell" {
 		t.Fatalf("工具名: %q", tool.Name())
 	}

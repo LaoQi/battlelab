@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/LaoQi/battlelab/tools/types"
 	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	stubInterruptRunning    = MsgErrPrefix + "已中断（进程已终止，输出可能不完整）"
-	stubInterruptNotStarted = MsgErrPrefix + "已中断（命令未执行）"
+	stubInterruptRunning    = types.MsgErrPrefix + "已中断（进程已终止，输出可能不完整）"
+	stubInterruptNotStarted = types.MsgErrPrefix + "已中断（命令未执行）"
 )
 
 type stubShellMeta struct {

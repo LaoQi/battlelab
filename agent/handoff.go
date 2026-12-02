@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/LaoQi/battlelab/tools/types"
 	"strings"
 )
 
@@ -190,7 +191,7 @@ func (t *nextTool) Invoke(_ context.Context, argsJSON string) ToolResult {
 	}
 	target, err := t.target.RequestHandoff(args.Summary, cont, args.Workspace)
 	if err != nil {
-		return ToolResult{Text: MsgErrPrefix + err.Error()}
+		return ToolResult{Text: types.MsgErrPrefix + err.Error()}
 	}
 	lines := handoffLines(normalizeHandoffSummary(args.Summary))
 	if target != "" {

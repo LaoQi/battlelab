@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/LaoQi/battlelab/tools/types"
 	"path/filepath"
 	"strings"
 )
@@ -94,41 +95,41 @@ func (t *agentTool) Invoke(_ context.Context, argsJSON string) ToolResult {
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if action != "get" && action != "set" && action != "prune" {
-		return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlBadAction, args.Action)}
+		return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlBadAction, args.Action)}
 	}
 	key := strings.ToLower(strings.TrimSpace(args.Key))
 	if key == "" {
-		return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlMissingKey, agentKeysLabel())}
+		return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlMissingKey, agentKeysLabel())}
 	}
 	spec, ok := t.keys()[key]
 	if !ok {
-		return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlBadKey, args.Key, agentKeysLabel())}
+		return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlBadKey, args.Key, agentKeysLabel())}
 	}
 	if action == "get" {
 		return ToolResult{Text: spec.read()}
 	}
 	if action == "prune" {
 		if spec.prune == nil {
-			return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlPruneKey, key)}
+			return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlPruneKey, key)}
 		}
 		if args.Value != nil && strings.TrimSpace(*args.Value) != "" {
-			return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlPruneValue, key)}
+			return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlPruneValue, key)}
 		}
 		out, err := spec.prune()
 		if err != nil {
-			return ToolResult{Text: MsgErrPrefix + err.Error()}
+			return ToolResult{Text: types.MsgErrPrefix + err.Error()}
 		}
 		return ToolResult{Text: out}
 	}
 	if spec.writable == "" {
-		return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlReadOnlyKey, key, agentWritableLabel())}
+		return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlReadOnlyKey, key, agentWritableLabel())}
 	}
 	if args.Value == nil {
-		return ToolResult{Text: fmt.Sprintf(MsgErrPrefix+MsgControlNeedValue, spec.writable)}
+		return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlNeedValue, spec.writable)}
 	}
 	out, err := spec.write(*args.Value)
 	if err != nil {
-		return ToolResult{Text: MsgErrPrefix + err.Error()}
+		return ToolResult{Text: types.MsgErrPrefix + err.Error()}
 	}
 	return ToolResult{Text: out}
 }
@@ -151,11 +152,11 @@ func (t *agentTool) writeEffort(v string) (string, error) {
 
 func (t *agentTool) readAttach() string {
 	if t.target.AttachOps() == nil {
-		return MsgErrPrefix + MsgControlAttachAbsent
+		return types.MsgErrPrefix + MsgControlAttachAbsent
 	}
 	out, err := t.target.AttachOps().List()
 	if err != nil {
-		return MsgErrPrefix + err.Error()
+		return types.MsgErrPrefix + err.Error()
 	}
 	return out
 }
@@ -175,7 +176,7 @@ func (t *agentTool) readConfigPath() string {
 func (t *agentTool) readModels() string {
 	models, err := t.target.ListModels()
 	if err != nil {
-		return MsgErrPrefix + err.Error()
+		return types.MsgErrPrefix + err.Error()
 	}
 	if len(models) == 0 {
 		return MsgControlModelsEmpty
@@ -221,7 +222,7 @@ func (t *agentTool) readStat() string {
 func (t *agentTool) readSessions() string {
 	list, err := t.target.ListSessions()
 	if err != nil {
-		return MsgErrPrefix + err.Error()
+		return types.MsgErrPrefix + err.Error()
 	}
 	if len(list) == 0 {
 		return MsgControlSessionsEmpty

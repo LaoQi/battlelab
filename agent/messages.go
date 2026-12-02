@@ -7,9 +7,7 @@ import (
 )
 
 const (
-	MsgErrPrefix   = types.MsgErrPrefix
-	MsgParseArgs   = types.MsgParseArgs
-	MsgUnknownTool = MsgErrPrefix + "未知工具 %s"
+	MsgUnknownTool = types.MsgErrPrefix + "未知工具 %s"
 )
 
 const (
@@ -54,10 +52,10 @@ const (
 	MsgBadImageDetail       = "无效 image_detail %q（可选: low/high/original/auto，留空 = 不下发）"
 	MsgBadArchiveThreshold  = "无效 auto_archive_threshold %d（需 ≥ 2）"
 	MsgBadArchiveKeep       = "无效 auto_archive_keep %d（需 ≥ 0 且小于 auto_archive_threshold %d）"
-	MsgEmptyWorkspace       = MsgErrPrefix + "未指定工作区目录"
-	MsgBadWorkspace         = MsgErrPrefix + "工作区不存在或不是目录: %s"
-	MsgSameWorkspace        = MsgErrPrefix + "已在该工作区: %s"
-	MsgExportNoPath         = MsgErrPrefix + "导出需要目标路径"
+	MsgEmptyWorkspace       = types.MsgErrPrefix + "未指定工作区目录"
+	MsgBadWorkspace         = types.MsgErrPrefix + "工作区不存在或不是目录: %s"
+	MsgSameWorkspace        = types.MsgErrPrefix + "已在该工作区: %s"
+	MsgExportNoPath         = types.MsgErrPrefix + "导出需要目标路径"
 	MsgUnknownHookFmt       = "不支持的生命周期钩子类型 %T"
 )
 

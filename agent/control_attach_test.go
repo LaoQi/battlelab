@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"github.com/LaoQi/battlelab/tools/types"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestAgentToolAttachNotInjected(t *testing.T) {
 	st := &stubConfigTarget{}
 	for _, args := range []string{`{"action":"get","key":"attach"}`, `{"action":"prune","key":"attach"}`} {
 		got := invokeAgentTool(t, st, args)
-		if !strings.HasPrefix(got, MsgErrPrefix) || !strings.Contains(got, MsgControlAttachAbsent) {
+		if !strings.HasPrefix(got, types.MsgErrPrefix) || !strings.Contains(got, MsgControlAttachAbsent) {
 			t.Errorf("%s 未注入应报能力不可用: %q", args, got)
 		}
 	}
@@ -40,7 +41,7 @@ func TestAgentToolPruneRejectsOtherKeys(t *testing.T) {
 	st := &stubConfigTarget{model: "m", ops: &stubAttachOps{}}
 	for _, key := range []string{"model", "reasoning_effort", "usage", "sessions", "config_path"} {
 		got := invokeAgentTool(t, st, `{"action":"prune","key":"`+key+`"}`)
-		if !strings.HasPrefix(got, MsgErrPrefix) || !strings.Contains(got, "只适用于 key=attach") {
+		if !strings.HasPrefix(got, types.MsgErrPrefix) || !strings.Contains(got, "只适用于 key=attach") {
 			t.Errorf("prune %s 应被拒绝: %q", key, got)
 		}
 	}
@@ -64,7 +65,7 @@ func TestAgentToolPruneRejectsValue(t *testing.T) {
 func TestAgentToolPruneErrorTransparent(t *testing.T) {
 	st := &stubConfigTarget{ops: &stubAttachOps{err: errors.New("磁盘只读")}}
 	got := invokeAgentTool(t, st, `{"action":"prune","key":"attach"}`)
-	if !strings.HasPrefix(got, MsgErrPrefix) || !strings.Contains(got, "磁盘只读") {
+	if !strings.HasPrefix(got, types.MsgErrPrefix) || !strings.Contains(got, "磁盘只读") {
 		t.Errorf("错误应原样透传: %q", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/LaoQi/battlelab/tools/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -608,7 +609,7 @@ func TestHandoffBadWorkspaceRejected(t *testing.T) {
 	}
 	for _, ws := range []string{filepath.Join(t.TempDir(), "missing"), file} {
 		res := newNextTool(a).Invoke(context.Background(), handoffArgsWs("摘要", ws))
-		if !strings.Contains(res.Text, MsgErrPrefix) || !strings.Contains(res.Text, "不存在或不是目录") {
+		if !strings.Contains(res.Text, types.MsgErrPrefix) || !strings.Contains(res.Text, "不存在或不是目录") {
 			t.Errorf("%q 应以工具错误拒绝: %q", ws, res.Text)
 		}
 		if a.handoffPend != nil {

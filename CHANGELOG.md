@@ -1,3 +1,25 @@
+## 2026-12-02 refactor(agent): 别名集中到 `agent/types.go`，删掉无消费者的导出别名
+
+**判据**：`agent` 的别名只保留**包外真的有引用**的名字，包内自用的直接用 `types.X`；别名统一放 `agent/types.go`，
+不再散落在各功能文件顶部。
+
+**保留（6 个，全部有包外消费者）**：`Tool`（ivan 3 处生产）、`ToolResult`（tanya 2 / ivan 6 生产）、`ToolDef`（两侧测试）、
+`ImageRef`（tanya 2 生产）、`DefaultImageMaxBytes`（tanya 2 / ivan 1 生产）、`MsgParseArgs`（ivan 3 生产）。
+
+**删除（包外零引用）**：
+- `ToolFunction`——内外都没人用（`agent.NewToolDef` 写的是 `types.ToolFunction`），纯死别名
+- `ImageDetails`——只有 `NormalizeImageDetail` 内部循环用，改 `types.ImageDetails`
+- `Interactive`——只有 `tools.go` 一处类型断言用，改 `types.Interactive`；`tools/shell` 的测试同步改
+
+**改不导出**：`MsgErrPrefix` 包外零引用、包内 18 处（`control.go` 13、`handoff.go` 1、`messages.go` 4 处含测试），
+一律直接用 `types.MsgErrPrefix`，`agent` 不再导出这个名字。
+
+**验证**：`gofmt -l` 干净、`go build/vet ./...`、`go test ./...`（7 包全绿）、`make cross`（darwin/windows）；
+tanya 与 ivan `go build/vet/test ./...` 全绿且源码零改动（保留的 6 个别名兜住）。
+
+**影响**：`agent.ToolFunction`/`agent.ImageDetails`/`agent.Interactive`/`agent.MsgErrPrefix` 从导出面消失，
+本工作区零消费者；属破坏性变更，与上一笔一同在发版时说明。
+
 ## 2026-12-02 refactor(tools): 抽 `tools/types` 契约包，`tools/*` 不再依赖 `agent`
 
 **问题**：`tools/*` 各自只用 `agent` 的 5–16 个契约符号（`Tool`/`ToolDef`/`ToolResult`/`ImageRef`/两条文案常量/图像原语），

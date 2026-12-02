@@ -7,13 +7,9 @@ import (
 	"github.com/LaoQi/battlelab/tools/types"
 )
 
-type ImageRef = types.ImageRef
-
-var ImageDetails = types.ImageDetails
-
 func NormalizeImageDetail(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
-	for _, d := range ImageDetails {
+	for _, d := range types.ImageDetails {
 		if v == d {
 			return d
 		}
@@ -55,8 +51,6 @@ func ImageNames(images []ImageRef) string {
 	}
 	return strings.Join(parts, MsgImageNameSep)
 }
-
-const DefaultImageMaxBytes = types.DefaultImageMaxBytes
 
 const (
 	imageTokensMax   = 1024

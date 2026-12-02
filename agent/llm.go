@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/LaoQi/battlelab/tools/types"
 	"net/http"
 	"sort"
 	"strings"
@@ -88,11 +87,6 @@ type ToolCall struct {
 		Arguments string `json:"arguments"`
 	} `json:"function"`
 }
-
-type (
-	ToolDef      = types.ToolDef
-	ToolFunction = types.ToolFunction
-)
 
 // LLMRequest 是一次请求的完整形态：除链路配置（BaseURL/APIKey/模型/协议/重试）
 // 外，一次请求需要什么都在这里。零值 Tools 即「本次不带工具」——不带工具是请求
