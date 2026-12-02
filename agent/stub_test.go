@@ -15,10 +15,6 @@ const (
 	stubInterruptNotStarted = types.MsgErrPrefix + "已中断（命令未执行）"
 )
 
-type stubShellMeta struct {
-	Command string
-}
-
 type stubShellTool struct{}
 
 func (s *stubShellTool) Name() string { return "run_shell" }
@@ -55,7 +51,10 @@ func (s *stubShellTool) Invoke(ctx context.Context, argsJSON string) ToolResult 
 			return ToolResult{Text: stubInterruptRunning}
 		}
 	}
-	return ToolResult{Text: "stdout:\n" + args.Command + "\n", Meta: &stubShellMeta{Command: args.Command}}
+	return ToolResult{
+		Text:   "stdout:\n" + args.Command + "\n",
+		Output: &types.Output{Streams: []types.Stream{{Chunks: []types.Chunk{{Data: "stdout:\n" + args.Command + "\n"}}}}},
+	}
 }
 
 type stubCalcTool struct{}

@@ -1,3 +1,23 @@
+## 2026-12-02 refactor(tools): `ToolResult.Meta` 换成类型化的 `Output`，结构化结果只留一种形状
+
+**问题**：`Meta any` 让「结构化结果」成为空接口，前台必须自己断言具体类型（`tanya` 断言 `*shell.Result`）——
+断言失败就回落纯文本，于是视图包被迫依赖 `tools/shell` 才拿得到结构体，而契约上也没写结构化结果里该有什么。
+
+**改法**：
+- `tools/types` 新增 `Output`（`Streams`/`ExitCode`/`Duration`/`Interrupted`/`NotStarted`/`TimedOut`/`Err`）、
+  `Stream`（`Stderr`/`Chunks`）、`Chunk`（`Data`/`Truncated`）：只放一次执行的事实，排版、文案、截断策略全归表现层；
+  `Streams` 按捕获顺序承载片段（`Stderr` 标记来源），将来要交错渲染不必改契约。
+- `ToolResult.Meta any` → `Output *Output`（`nil` = 只有文本），`ToolResult` 随之变成 `{Text; Output; Images}`。
+- `tools/shell`：`Result.output()` 在工具边界做转换，`Invoke` 同时填 `Text`（仍为 `Result.String()`，面向模型的文本零变化）
+  与 `Output`；`shell.Chunk` 改为 `types.Chunk` 的别名，同一份形状不再抄两遍。`shell.Result` 保持导出不动。
+- `agent/types.go` 增 `Output`/`Stream`/`Chunk` 三个别名——`tanya` 的视图与测试按 `agent.*` 一个面引用契约。
+
+**影响（破坏性）**：`ToolResult.Meta` 从导出面消失，工作区内两个消费者（`tanya` 视图与两处真终端 e2e 夹具）
+同批改完，外部零消费者；`tanya` 的 `views/shell` 因此不再依赖 `tools/shell`。发版时与前面两笔一起说明。
+
+**验证**：`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿（7 包）、`make cross`（darwin/windows）OK；
+tanya `build/vet/test` 全绿 + `render_audit` 19 项 PASS（工具块逐字节不变）；ivan `build/vet/test` 全绿且源码零改动。
+
 ## 2026-12-02 refactor(agent): 别名集中到 `agent/types.go`，删掉无消费者的导出别名
 
 **判据**：`agent` 的别名只保留**包外真的有引用**的名字，包内自用的直接用 `types.X`；别名统一放 `agent/types.go`，

@@ -279,7 +279,7 @@ func TestRunShellParamsGolden(t *testing.T) {
 
 func TestInvokeBadArgs(t *testing.T) {
 	res := testShellTool(t).Invoke(context.Background(), `{bad`)
-	if res.Meta != nil {
+	if res.Output != nil {
 		t.Fatal("坏参数不应执行命令")
 	}
 	if !strings.Contains(res.Text, "参数解析失败") {
@@ -287,14 +287,17 @@ func TestInvokeBadArgs(t *testing.T) {
 	}
 }
 
-func TestInvokeCarriesMeta(t *testing.T) {
+func TestInvokeCarriesOutput(t *testing.T) {
 	res := testShellTool(t).Invoke(context.Background(), `{"command":"echo hi","timeout":10}`)
-	sh, ok := res.Meta.(*Result)
-	if !ok || sh == nil {
-		t.Fatalf("Meta 应为 *Result: %T", res.Meta)
+	out := res.Output
+	if out == nil {
+		t.Fatal("应携带结构化执行结果")
 	}
-	if !strings.Contains(res.Text, "hi") || res.Text != sh.String() {
-		t.Errorf("Text 应为 Result.String(): %q / %q", res.Text, sh.String())
+	if len(out.Streams) != 1 || out.Streams[0].Stderr || len(out.Streams[0].Chunks) != 1 || out.Streams[0].Chunks[0].Data != "hi\n" {
+		t.Errorf("stdout 流不符: %+v", out.Streams)
+	}
+	if !strings.Contains(res.Text, "hi") || out.ExitCode != 0 {
+		t.Errorf("Text/退出码不符: %q / %d", res.Text, out.ExitCode)
 	}
 	if !testShellTool(t).Interactive(`{"command":"x","interactive":true}`) {
 		t.Error("interactive:true 应被识别")

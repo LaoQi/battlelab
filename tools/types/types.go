@@ -5,6 +5,7 @@ package types
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 // Tool 是可被核心调用的工具。
@@ -32,11 +33,34 @@ type ToolFunction struct {
 	Parameters  json.RawMessage `json:"parameters"`
 }
 
-// ToolResult 是一次工具调用的产出：给模型的文本、给前台的元数据与图像。
+// ToolResult 是一次工具调用的产出：给模型的文本、结构化执行结果与图像。
 type ToolResult struct {
 	Text   string
-	Meta   any
+	Output *Output
 	Images []ImageRef
+}
+
+// Output 是一次工具执行的结构化事实：输出流、退出码、耗时与结束原因。
+type Output struct {
+	Streams     []Stream
+	ExitCode    int
+	Duration    time.Duration
+	Interrupted bool
+	NotStarted  bool
+	TimedOut    bool
+	Err         string
+}
+
+// Stream 是一条输出流的连续片段：Stderr 标记来自错误流，Chunks 按捕获顺序排列。
+type Stream struct {
+	Stderr bool
+	Chunks []Chunk
+}
+
+// Chunk 是一段输出：Data 是保留的正文，Truncated 是被省略的字节数。
+type Chunk struct {
+	Data      string
+	Truncated int64
 }
 
 // ImageRef 是一张内联或远程的图像。

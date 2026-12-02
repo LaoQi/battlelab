@@ -7,6 +7,9 @@ type (
 	ToolResult = types.ToolResult
 	ToolDef    = types.ToolDef
 	ImageRef   = types.ImageRef
+	Output     = types.Output
+	Stream     = types.Stream
+	Chunk      = types.Chunk
 )
 
 const (

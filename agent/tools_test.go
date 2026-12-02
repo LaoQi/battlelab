@@ -8,7 +8,6 @@ import (
 
 type stubTool struct {
 	name string
-	meta any
 }
 
 func (s *stubTool) Name() string { return s.name }
@@ -18,7 +17,7 @@ func (s *stubTool) Definition() ToolDef {
 }
 
 func (s *stubTool) Invoke(_ context.Context, argsJSON string) ToolResult {
-	return ToolResult{Text: s.name + ":" + argsJSON, Meta: s.meta}
+	return ToolResult{Text: s.name + ":" + argsJSON}
 }
 
 type stubInteractiveTool struct{ stubTool }

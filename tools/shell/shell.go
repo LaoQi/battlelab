@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/LaoQi/battlelab/tools/types"
 	"github.com/LaoQi/battlelab/vbash"
 )
 
@@ -173,10 +174,7 @@ type Result struct {
 	Duration    time.Duration
 }
 
-type Chunk struct {
-	Data      string
-	Truncated int64
-}
+type Chunk = types.Chunk
 
 func (r *Result) String() string {
 	var b strings.Builder

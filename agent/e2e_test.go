@@ -277,7 +277,7 @@ func TestAskToolEventsCarryResult(t *testing.T) {
 			if started {
 				startBeforeEnd = true
 			}
-			if meta, ok := e.Result.Meta.(*stubShellMeta); !ok || meta == nil || !strings.Contains(e.Result.Text, "echo evt") {
+			if e.Result.Output == nil || !strings.Contains(e.Result.Text, "echo evt") {
 				t.Errorf("ToolEnd 应携带结构化结果: %+v", e.Result)
 			}
 			sawResult = true

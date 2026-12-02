@@ -119,16 +119,20 @@ func TestStandardToolsFollowWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := list[0].Invoke(context.Background(), `{"command":"pwd"}`)
-	sh, ok := res.Meta.(*shell.Result)
-	if !ok || sh == nil {
+	if res.Output == nil {
 		t.Fatalf("run_shell 应携带结构化结果: %+v", res)
 	}
-	if sh.Cwd != "" {
-		t.Errorf("默认目录不应回显 cwd: %q", sh.Cwd)
+	if strings.Contains(res.Text, "cwd:") {
+		t.Errorf("默认目录不应回显 cwd: %q", res.Text)
 	}
 	var out strings.Builder
-	for _, c := range sh.Stdout {
-		out.WriteString(c.Data)
+	for _, s := range res.Output.Streams {
+		if s.Stderr {
+			continue
+		}
+		for _, c := range s.Chunks {
+			out.WriteString(c.Data)
+		}
 	}
 	if got, want := tailPath(evalDir(t, strings.TrimSpace(out.String()))), tailPath(evalDir(t, target)); got != want {
 		t.Errorf("run_shell 默认目录应跟随 /switch 后的工作区: got %q want %q", got, want)
@@ -159,13 +163,14 @@ func TestStandardVbashReachesShellTool(t *testing.T) {
 		t.Fatalf("经 Standard 开启 Vbash 后描述应说明解释器: %q", sh.Definition().Function.Description)
 	}
 	res := sh.Invoke(context.Background(), `{"command":"echo $((1+2)) vb"}`)
-	got, ok := res.Meta.(*shell.Result)
-	if !ok || got == nil {
+	if res.Output == nil {
 		t.Fatalf("run_shell 应携带结构化结果: %+v", res)
 	}
 	var out strings.Builder
-	for _, c := range got.Stdout {
-		out.WriteString(c.Data)
+	for _, s := range res.Output.Streams {
+		for _, c := range s.Chunks {
+			out.WriteString(c.Data)
+		}
 	}
 	if strings.TrimSpace(out.String()) != "3 vb" {
 		t.Errorf("命令应由解释器执行并给出内建展开结果: %q", out.String())

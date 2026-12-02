@@ -106,7 +106,25 @@ func (t *Tool) Invoke(ctx context.Context, argsJSON string) types.ToolResult {
 		Interactive: args.Interactive,
 		Cwd:         args.Cwd,
 	})
-	return types.ToolResult{Text: res.String(), Meta: res}
+	return types.ToolResult{Text: res.String(), Output: res.output()}
+}
+
+func (r *Result) output() *types.Output {
+	out := &types.Output{
+		ExitCode:    r.ExitCode,
+		Duration:    r.Duration,
+		Interrupted: r.Interrupted,
+		NotStarted:  r.NotStarted,
+		TimedOut:    r.TimedOut,
+		Err:         r.Err,
+	}
+	if len(r.Stdout) > 0 {
+		out.Streams = append(out.Streams, types.Stream{Chunks: r.Stdout})
+	}
+	if len(r.Stderr) > 0 {
+		out.Streams = append(out.Streams, types.Stream{Stderr: true, Chunks: r.Stderr})
+	}
+	return out
 }
 
 func (t *Tool) run(ctx context.Context, req request) *Result {
