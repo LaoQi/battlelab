@@ -183,7 +183,7 @@ func (t *nextTool) Invoke(_ context.Context, argsJSON string) ToolResult {
 		Workspace string `json:"workspace"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return ToolResult{Text: fmt.Sprintf(MsgParseArgs, err)}
+		return ToolResult{Text: fmt.Sprintf(types.MsgParseArgs, err)}
 	}
 	cont := true
 	if args.Continue != nil {

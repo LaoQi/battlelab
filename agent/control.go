@@ -91,7 +91,7 @@ func (t *agentTool) keys() map[string]keySpec {
 func (t *agentTool) Invoke(_ context.Context, argsJSON string) ToolResult {
 	var args agentArgs
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return ToolResult{Text: fmt.Sprintf(MsgParseArgs, err)}
+		return ToolResult{Text: fmt.Sprintf(types.MsgParseArgs, err)}
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if action != "get" && action != "set" && action != "prune" {

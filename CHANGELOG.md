@@ -1,3 +1,24 @@
+## 2026-12-03 refactor(tools): 工具契约改由 `tools` 转出口，`agent` 只留它 API 需要的名字
+
+**起因**：工具契约定义在 `tools/types`，但 `agent` 又镜像导出了 7 个类型 + 2 个常量。查使用面：`Output`/`Stream`/`Chunk`
+在 `agent` 内零使用（只有别名声明本身，`llm.go` 里那几个同名标识符是 LLM 协议字段），只是给 `tanya` 渲染层透传；
+`DefaultImageMaxBytes` 在 `agent` 内零引用；`MsgParseArgs` 属工具错误文本约定，`agent` 只是使用者。而 `tools`（工具概念的包）
+反而不出契约名。
+
+**改法**：
+- `tools` 新增 `types.go`：转出口 10 个类型（`Tool`/`Interactive`/`ToolDef`/`ToolFunction`/`ToolResult`/`Output`/`Stream`/`Chunk`/`ImageRef`/`FuncTool`）
+  与 3 个常量（`MsgErrPrefix`/`MsgParseArgs`/`DefaultImageMaxBytes`）。
+- `agent/types.go` 收缩为 `Tool`/`ToolResult`/`ToolDef`/`ImageRef`——这四个是 `agent` 公开签名（`WithTools`/`NewTool`/`NewToolDef`/
+  `Event.Result`/`ImageNames`）要求调用方能命名的词汇；撤 `Output`/`Stream`/`Chunk`/`DefaultImageMaxBytes`/`MsgParseArgs`，
+  `agent` 内部 3 处 `MsgParseArgs` 改 `types.MsgParseArgs`。
+- 依赖边界不变：`agent` 仍只引 `tools/types`，不引 `tools`（`tools`/`shell`/`image` 的内部测试都 import `agent`，反向会成测试环）。
+
+**影响（破坏性）**：`agent.Output`/`Stream`/`Chunk`/`DefaultImageMaxBytes`/`MsgParseArgs` 从导出面消失。工作区内两个消费者同批改完
+（tanya 的 `repl/outputview.go`、6 个测试、`config`；ivan 的 `config`、三个内置工具），外部零消费者。发版时与前面几笔一起说明。
+
+**验证**：`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿、`make cross`（darwin/windows）OK；tanya build/vet/test 全绿、
+`make cross` OK、`make build && python3 scripts/render_audit.py` 19 项 PASS；ivan build/vet/test 全绿。
+
 ## 2026-12-02 feat(tools/shell): `Invocation.Quote` 接管 shell 引号规则
 
 **起因**：`tanya/repl/notify` 里有一份按 `Kind` 分支的引号实现（posix `'\''`、PowerShell `''`、cmd `""`），

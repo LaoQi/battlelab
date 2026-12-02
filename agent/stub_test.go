@@ -39,7 +39,7 @@ func (s *stubShellTool) Invoke(ctx context.Context, argsJSON string) ToolResult 
 		Command string `json:"command"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return ToolResult{Text: fmt.Sprintf(MsgParseArgs, err)}
+		return ToolResult{Text: fmt.Sprintf(types.MsgParseArgs, err)}
 	}
 	if ctx.Err() != nil {
 		return ToolResult{Text: stubInterruptNotStarted}
