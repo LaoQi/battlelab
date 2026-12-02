@@ -24,7 +24,7 @@ tanya 与 ivan 共用的 agent 核心库（Go）。模块路径 `github.com/LaoQ
 ```
 agent/   回合核心：Config 校验 / LLM 双协议（chat、responses）/ 回合循环 / prompt 组装（基座 + 全局说明 + 项目说明）/
          会话存储与归档 / 交接（next_session、Continue）/ 统计 / 工具注册与 agent_custom / 图像引用取值与 token 估算
-tools/   tools.Standard 装配标准集与顺序；shell/ = run_shell（借出终端经注入的 Console 窄接口；`shell` 取值写 `vbash` 即走进程内 vbash 解释器，无独立开关；`interactive` 的外部命令由会话宿主进程承载，调用方入口须调 `RunSessionHostIfRequested`）；image/ = read_image 与图像原语（魔数识别、尺寸、裁剪、缩放、EXIF 方向）；
+tools/   标准工具集的门面：契约类型与常量（`Tool`/`ToolResult`/`Output`/`Console`/`Lease` 等）在 `types.go` 转出口，`Standard(ShellConfig, ImageConfig)` 装配标准集与顺序，`NewShellRuntime` 与进程级函数（`ProtectTerminalSignals`/`IsSessionHost`/`RunSessionHostIfRequested`）各一行转发；shell/ = run_shell（借出终端经注入的 Console 窄接口；`shell` 取值写 `vbash` 即走进程内 vbash 解释器，无独立开关；`interactive` 的外部命令由会话宿主进程承载，调用方入口须调 `RunSessionHostIfRequested`；`ShellRuntime` 收拢 Resolve/围栏/旁路执行/引号/环境段/退出收割）；image/ = read_image 与图像原语（魔数识别、尺寸、裁剪、缩放、EXIF 方向）；
          builtin/ = get_time/get_env/calc；types/ = 工具契约（Tool/Interactive/ToolDef/ToolResult/Output/Stream/Chunk/ImageRef/FuncTool 与工具侧文案常量），零内部依赖，只放类型与数据
 vbash/   虚拟 bash 解释器（实验特性）：词法/解析/内建执行，外部程序透传；不依赖 tools/。
          解析一次到底：$()/${…}/$(( ))/heredoc 体都在 `Parse` 期解析完，执行期不再解析源码

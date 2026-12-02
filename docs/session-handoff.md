@@ -237,7 +237,7 @@ func (a *Agent) RequestHandoff(summary string, cont bool, workspace string) (str
 
 - **为什么留旧 store 指针**：切完 `a.store` 已指向新工作区，`a.save()` 会把事实行写进**新**会话；`oldStore.append(...)` 是同一份 `append` 实现（`disabled/frozen/held` 守卫一致），不新增裸文件写路径。
 - **落点与快照**：新会话落在目标工作区推导出的会话目录，首行 system 即**目标** AGENTS.md 的组装结果（`promptBuilder` 机制零改动，`/load` 仍逐字节可还原）。
-- **跟随是活的**：`tools.Options.Workspace`（`run_shell`/`read_image`）与 `repl.cwdBase`（`@路径` 基准、补全）都是活闭包，工作区一换自动跟随——工具侧零改动。
+- **跟随是活的**：`tools.ShellConfig.Workspace`（`run_shell`/`read_image`）与 `repl.cwdBase`（`@路径` 基准、补全）都是活闭包，工作区一换自动跟随——工具侧零改动。
 
 ### 13.3 失败语义（用户拍板 b2：整次作废）
 

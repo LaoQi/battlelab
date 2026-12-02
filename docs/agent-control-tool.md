@@ -276,7 +276,7 @@ func (t *agentTool) Invoke(_ context.Context, argsJSON string) ToolResult {
 **口径**：
 
 1. **共用同一内核与同一文本源**：`attach.Snapshot`（列表数据）/ `attach.Prune`（清理）/ `main.attachListText`、`main.attachPruneText`（渲染）。CLI 的 `--list`/`--prune` 与工具的 `get attach`/`prune attach` 输出逐字节同源，不存在第二套渲染。
-2. **`agent` 侧零 attach 依赖**：`go list -deps ./agent` 仍不含任何 tanya 包。能力经窄接口 `AttachOps`（`List`/`Prune` 返回现成文本）+ `agent.WithAttachOps` 注入；`main` 的适配器用闭包活取 `Agent.RunDir()`，`/switch` 后自动跟随（与 `tools.Options.Workspace` 同一手法）。
+2. **`agent` 侧零 attach 依赖**：`go list -deps ./agent` 仍不含任何 tanya 包。能力经窄接口 `AttachOps`（`List`/`Prune` 返回现成文本）+ `agent.WithAttachOps` 注入；`main` 的适配器用闭包活取 `Agent.RunDir()`，`/switch` 后自动跟随（与 `tools.ShellConfig.Workspace` 同一手法）。
 3. **enum 静态、按状态报错**：`attach` 恒在 `key` enum 里，`prune` 恒在 `action` enum 里——`agentParams()` 保持纯函数（编译期常量），§7 golden 与 `TestAgentToolParamsDocInSync` 仍是唯一来源。未注入（库用法）报 `attach 发现域不可用`；`-n` 不落盘报同一句（`RunDir()` 为空）。这与 `config_path` 空值回 `(未设置)`、`--no-save` 时 `stat` 回 `(不落盘)` 同一风格。
 4. **只删可证明已死的**：判定与竞态缓解见 `docs/attach.md` §11。探得到的一律保留（含 `busy`、被 `^Z` 冻结、归档只读）。
 5. **磁盘副作用登记**：`prune attach` 是本工具**唯一的磁盘写入**（且只有删除，没有新增）。它不写配置文件、不碰会话文件与归档卷、不 kill 进程，故不违反 §2 的「只写内存」——那句话约束的是**配置态**，run 目录残渣是运行态垃圾。AGENTS.md 与 tanya 的 `docs/design.md` 已按此表述。

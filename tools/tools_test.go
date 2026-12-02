@@ -24,7 +24,7 @@ func toolNames(list []agent.Tool) []string {
 }
 
 func TestStandardOrderAndDefs(t *testing.T) {
-	list, err := Standard(Options{LookPath: stubLookPath})
+	list, err := Standard(ShellConfig{LookPath: stubLookPath}, ImageConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,10 +46,10 @@ func TestStandardOrderAndDefs(t *testing.T) {
 
 func TestShellResolvesOverride(t *testing.T) {
 	notFound := func(string) (string, error) { return "", errors.New("not found") }
-	if _, err := Shell(Options{ShellOverride: "/no/such/shell-missing", LookPath: notFound}); err == nil {
+	if _, err := shell.New(shell.Config{Override: "/no/such/shell-missing", LookPath: notFound}); err == nil {
 		t.Error("不可用的 shell 覆盖应报错")
 	}
-	tool, err := Shell(Options{ShellOverride: "zsh", LookPath: stubLookPath})
+	tool, err := shell.New(shell.Config{Override: "zsh", LookPath: stubLookPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,13 +100,13 @@ func TestStandardToolsFollowWorkspace(t *testing.T) {
 	}
 	home, _ := os.UserHomeDir()
 	var ag *agent.Agent
-	list, err := Standard(Options{
-		ShellOverride: shell.BuiltinShellName,
-		Home:          home,
-		Workspace:     func() string { return ag.Workspace() },
-		LookPath:      exec.LookPath,
-		Environ:       os.Environ,
-	})
+	list, err := Standard(ShellConfig{
+		Override:  shell.BuiltinShellName,
+		Home:      home,
+		Workspace: func() string { return ag.Workspace() },
+		LookPath:  exec.LookPath,
+		Environ:   os.Environ,
+	}, ImageConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,13 +148,13 @@ func TestStandardVbashReachesShellTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := Standard(Options{
-		Home:          home,
-		Workspace:     func() string { return cwd },
-		LookPath:      exec.LookPath,
-		ShellOverride: shell.BuiltinShellName,
-		Environ:       os.Environ,
-	})
+	list, err := Standard(ShellConfig{
+		Home:      home,
+		Workspace: func() string { return cwd },
+		LookPath:  exec.LookPath,
+		Override:  shell.BuiltinShellName,
+		Environ:   os.Environ,
+	}, ImageConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,13 +178,13 @@ func TestStandardVbashReachesShellTool(t *testing.T) {
 }
 
 func TestStandardVbashRequiresEnviron(t *testing.T) {
-	if _, err := Shell(Options{LookPath: stubLookPath, ShellOverride: shell.BuiltinShellName}); err == nil {
+	if _, err := shell.New(shell.Config{LookPath: stubLookPath, Override: shell.BuiltinShellName}); err == nil {
 		t.Fatal("shell 配置为 vbash 但缺 Environ 时应装配期报错")
 	}
 }
 
 func TestStandardVbashOffByDefault(t *testing.T) {
-	list, err := Standard(Options{LookPath: stubLookPath})
+	list, err := Standard(ShellConfig{LookPath: stubLookPath}, ImageConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

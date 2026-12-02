@@ -1,3 +1,21 @@
+## 2026-12-03 refactor(tools): 门面收口——删 `Options`/`Shell`，配置改用各包自己的类型
+
+**起因**：`tools.Options` 是 `shell.Config`(8 字段) + `image.Config`(5 字段) 的平铺副本，加一个字段要改三处；
+`tools.Shell()` 没有任何外部调用，却让门面有了第二条装配路径。配置本该归拥有它的包。
+
+**改法**：
+- `Standard(sh ShellConfig, im ImageConfig)`，两个参数直接用别名（`ShellConfig = shell.Config`、`ImageConfig = image.Config`），
+  调用方写 `tools.ShellConfig{...}` 时不导入 `tools/shell`，字段仍只有一份。
+- 门面补 `ProtectTerminalSignals`/`IsSessionHost`/`RunSessionHostIfRequested` 三个一行转发；
+  门面出口到此为：契约类型 + `Console`/`Lease` + `ShellRuntime`/`ShellRuntimeConfig`/`ShellConfig`/`ImageConfig`
+  + 3 个常量 + `Standard`/`NewShellRuntime` + 三个进程级函数。
+- 删 `tools.Options` 与 `tools.Shell()`；`tools_test.go` 七处装配改用新签名，两处 `Shell(...)` 直接走 `shell.New`。
+
+**影响（破坏性）**：`tools.Options`、`tools.Shell` 删除；工作区内两个调用点（tanya 的 `main`、ivan 的 `runner/pool.go`）同批改完。
+
+**验证**：`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿、`make cross`（darwin/windows）OK；
+tanya build/vet/test 全绿、`make cross` OK、`render_audit` 19 项 PASS；ivan build/vet/test 全绿。
+
 ## 2026-12-03 feat(tools/shell): `ShellRuntime` 收拢接入 shell 的仪式与顺序
 
 **起因**：接入 shell 的步骤（`Resolve` → `IsBuiltin` → `vbash.EnableSubreaper()` → `vbash.NewFence()` →

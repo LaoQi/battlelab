@@ -287,7 +287,7 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 | 放行判据 | 后台根的 `sid != 主进程 sid` → 整棵会话树放行（**主动 `setsid`/double-fork 视为有意逃逸，一律放行**，设计决策）；linux 上另以 starttime 防 pid 复用 |
 | 收割方式 | 以登记的后台项为根：进程表收集子孙 → 过滤 `sid == 主 sid` → 按进程组去重后 `kill(-pgid, SIGKILL)`；根已退出的也照杀其进程组（覆盖 `sh -c 'x &'` 留下的同组孤儿）；宽限 2s 后清僵尸 |
 | 僵尸回收 | subreaper 收来的子进程必须 `Wait4(-1, WNOHANG)` 循环回收，否则永久 `state=Z` |
-| 接线 | 调用方构造 `Fence` 后经 `tools.Options.Fence`（或 `vbash.Config.Fence`）传入；`EnableSubreaper` 与退出路径的 `Reap` 由调用方主进程负责。**退出路径必须覆盖「函数返回」而非只有 `os.Exit` 分支**——tanya 首轮接线只挂在 `exitNow` 上，`ask`/REPL 正常结束走的是 `main` 直接 `return`，`Reap` 从未执行（实测 `sleep 240 &` 端口残留），改为构造 `Fence` 处 `defer fence.Reap()` 后收效 |
+| 接线 | 调用方构造 `Fence` 后经 `tools.ShellConfig.Fence`（或 `vbash.Config.Fence`）传入；现行接入由 `tools.ShellRuntime` 统一负责；`EnableSubreaper` 与退出路径的 `Reap` 由调用方主进程负责。**退出路径必须覆盖「函数返回」而非只有 `os.Exit` 分支**——tanya 首轮接线只挂在 `exitNow` 上，`ask`/REPL 正常结束走的是 `main` 直接 `return`，`Reap` 从未执行（实测 `sleep 240 &` 端口残留），改为构造 `Fence` 处 `defer fence.Reap()` 后收效 |
 
 **已知边界**（除注明外都是"漏收"方向，不会误杀）：
 

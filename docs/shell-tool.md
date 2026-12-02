@@ -220,7 +220,7 @@ client := NewClient(cfg, ToolDefs(tool.profile))   // 工具清单随 client 定
 | 层 | 取值 | 内容 |
 |---|---|---|
 | `tools/shell.Config` | `Override: "vbash"` | 解析为内置解释器 profile（`profile.Builtin`，不查 `PATH`、不需要磁盘上有这个文件） |
-| `tools.Options` | `ShellOverride: "vbash"` | 经 `tools.Shell`/`tools.Standard` 原样转发 |
+| `tools.ShellConfig` | `Override: "vbash"` | 经 `tools.Standard` 原样转发；围栏由 `ShellRuntime` 注入 |
 | `tools/shell.Config` | `Environ` | 解析为内置解释器时**必填**（`func() []string`）：`vbash` 是纯库不读 `os.Environ`，外部命令的环境由此注入；缺失在 `New` 期报错 |
 | 判断入口 | `shell.IsBuiltin(name)` | 供调用方判断某个配置值是否指向内置解释器（大小写与首尾空白不敏感），如决定是否接线进程围栏 |
 | 宿主 shell | — | 与宿主实际装了什么无关：`pwsh`/`cmd` 宿主的 Windows 上写 `shell: vbash` 同样生效（跨平台归一正是目标），命令仍按 bash 写法；描述走 `describeVbash` |
@@ -308,17 +308,22 @@ socketpair、`ExtraFiles` 或 `/proc/<ppid>/fd`——这三样在 Windows 上都
 - **全屏程序不在支持范围**：虚拟 tty 的尺寸恒为 0×0（协议无 winsize 帧、无 SIGWINCH 转发），
   `top`/`vim` 这类全屏交互程序不获支持；行式应答（sudo/ssh/gpg/read）才是 interactive 的目标场景。
 
-前台接入（`tools.Standard` / `tools.Shell` 两种装配方式都一样）：
+前台接入（`tools.ShellRuntime` + `tools.Standard`）：
 
 ```go
-list, err := tools.Standard(tools.Options{
-	ShellOverride: "vbash",  // 与 "bash"/"zsh" 同级的取值
-	Home:          home,
-	Workspace:     func() string { return a.Workspace() },
-	Console:       con,
-	LookPath:      exec.LookPath,
-	Environ:       os.Environ,   // 内置解释器时必填
+rt, err := tools.NewShellRuntime(tools.ShellRuntimeConfig{
+	Shell:       "vbash",  // 与 "bash"/"zsh" 同级的取值
+	Home:        home,
+	Workspace:   func() string { return a.Workspace() },
+	Console:     con,
+	Environ:     os.Environ,   // 内置解释器时必填
+	Interactive: true,         // 内置解释器时接 subreaper 与进程围栏，退出时 Reap
 })
+if err != nil {
+	return err
+}
+defer rt.Close()
+list, err := tools.Standard(rt.Config(), tools.ImageConfig{})
 ```
 
 用例见 `tools/shell/vbash_test.go` 与 `tools/tools_test.go`（经 `ShellOverride` 能开启、

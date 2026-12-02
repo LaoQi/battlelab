@@ -95,11 +95,11 @@ cfg := &agent.Config{
     ArchiveThreshold: 64,
     ArchiveKeep:      16,
 }
-list, err := tools.Standard(tools.Options{
+list, err := tools.Standard(tools.ShellConfig{
     Home:      home,                          // ~ 展开
     Workspace: func() string { return cwd },  // run_shell 默认目录，活取
     // Console: 不注入 = 无终端模式
-})
+}, tools.ImageConfig{})
 a, err := agent.New(cfg,
     agent.WithTools(list...),                          // 保序在前
     agent.WithGlobalAgentsPath(globalAgents),          // 空串 = 不读全局说明

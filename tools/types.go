@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"github.com/LaoQi/battlelab/tools/image"
 	"github.com/LaoQi/battlelab/tools/shell"
 	"github.com/LaoQi/battlelab/tools/types"
 )
@@ -22,6 +23,8 @@ type (
 
 	ShellRuntime       = shell.ShellRuntime
 	ShellRuntimeConfig = shell.ShellRuntimeConfig
+	ShellConfig        = shell.Config
+	ImageConfig        = image.Config
 )
 
 const (
