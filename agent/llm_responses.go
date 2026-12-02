@@ -52,11 +52,11 @@ func responsesUserContent(m Message, detail string) []any {
 		parts = append(parts, responsesContentPart{Type: "input_text", Text: m.Content})
 	}
 	for _, img := range m.Images {
-		url := img.URLValue()
+		url := imageURLValue(img)
 		if url == "" {
 			continue
 		}
-		parts = append(parts, responsesImagePart{Type: "input_image", ImageURL: url, Detail: img.DetailValue(detail)})
+		parts = append(parts, responsesImagePart{Type: "input_image", ImageURL: url, Detail: imageDetailValue(img, detail)})
 	}
 	return parts
 }

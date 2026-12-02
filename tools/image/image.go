@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/LaoQi/battlelab/agent"
+	"github.com/LaoQi/battlelab/tools/types"
 )
 
 type Config struct {
@@ -32,88 +32,88 @@ type Tool struct {
 func New(cfg Config) *Tool {
 	maxBytes := cfg.MaxBytes
 	if maxBytes <= 0 {
-		maxBytes = agent.DefaultImageMaxBytes
+		maxBytes = types.DefaultImageMaxBytes
 	}
 	return &Tool{
 		workspace: cfg.Workspace,
 		home:      cfg.Home,
 		maxBytes:  maxBytes,
 		resize:    cfg.Resize,
-		detail:    agent.NormalizeImageDetail(cfg.Detail),
+		detail:    normalizeImageDetail(cfg.Detail),
 	}
 }
 
 func (t *Tool) Name() string { return "read_image" }
 
-func (t *Tool) Definition() agent.ToolDef {
-	return agent.NewToolDef(t.Name(), toolDesc(), readImageParams())
+func (t *Tool) Definition() types.ToolDef {
+	return toolDef(t.Name(), toolDesc(), readImageParams())
 }
 
 type readArgs struct {
-	Path   string             `json:"path"`
-	Detail string             `json:"detail"`
-	Region *agent.ImageRegion `json:"region"`
+	Path   string       `json:"path"`
+	Detail string       `json:"detail"`
+	Region *ImageRegion `json:"region"`
 }
 
-func (t *Tool) Invoke(_ context.Context, argsJSON string) agent.ToolResult {
+func (t *Tool) Invoke(_ context.Context, argsJSON string) types.ToolResult {
 	var args readArgs
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return agent.ToolResult{Text: fmt.Sprintf(agent.MsgParseArgs, err)}
+		return types.ToolResult{Text: fmt.Sprintf(types.MsgParseArgs, err)}
 	}
 	res, err := t.read(args)
 	if err != nil {
-		return agent.ToolResult{Text: agent.MsgErrPrefix + err.Error()}
+		return types.ToolResult{Text: types.MsgErrPrefix + err.Error()}
 	}
 	return res
 }
 
-func (t *Tool) read(args readArgs) (agent.ToolResult, error) {
+func (t *Tool) read(args readArgs) (types.ToolResult, error) {
 	path := strings.TrimSpace(args.Path)
 	if path == "" {
-		return agent.ToolResult{}, fmt.Errorf(MsgImagePathEmpty)
+		return types.ToolResult{}, fmt.Errorf(MsgImagePathEmpty)
 	}
 	detail := t.detail
 	if raw := strings.TrimSpace(args.Detail); raw != "" {
-		d := agent.NormalizeImageDetail(raw)
+		d := normalizeImageDetail(raw)
 		if d == "" {
-			return agent.ToolResult{}, fmt.Errorf(MsgBadDetail, raw)
+			return types.ToolResult{}, fmt.Errorf(MsgBadDetail, raw)
 		}
 		detail = d
 	}
 	full := t.resolvePath(path)
 	info, err := os.Stat(full)
 	if err != nil {
-		return agent.ToolResult{}, fmt.Errorf(MsgImageNotFound, path)
+		return types.ToolResult{}, fmt.Errorf(MsgImageNotFound, path)
 	}
 	if !info.Mode().IsRegular() {
-		return agent.ToolResult{}, fmt.Errorf(MsgImageNotFile, path)
+		return types.ToolResult{}, fmt.Errorf(MsgImageNotFile, path)
 	}
 	if info.Size() > int64(t.maxBytes) {
-		return agent.ToolResult{}, fmt.Errorf(MsgImageTooLarge, filepath.Base(full), t.maxBytes)
+		return types.ToolResult{}, fmt.Errorf(MsgImageTooLarge, filepath.Base(full), t.maxBytes)
 	}
 	raw, err := os.ReadFile(full)
 	if err != nil {
-		return agent.ToolResult{}, fmt.Errorf(MsgImageReadFail, path, err)
+		return types.ToolResult{}, fmt.Errorf(MsgImageReadFail, path, err)
 	}
-	mime := agent.SniffImageMIME(raw)
+	mime := SniffImageMIME(raw)
 	if mime == "" {
-		return agent.ToolResult{}, fmt.Errorf(MsgImageBadFormat, filepath.Base(full))
+		return types.ToolResult{}, fmt.Errorf(MsgImageBadFormat, filepath.Base(full))
 	}
-	origW, origH := agent.ImageDimensions(raw, mime)
+	origW, origH := ImageDimensions(raw, mime)
 	var data []byte
-	var used agent.ImageRegion
+	var used ImageRegion
 	if args.Region != nil {
-		out, u, err := agent.CropImage(raw, mime, *args.Region, detail, t.resize)
+		out, u, err := CropImage(raw, mime, *args.Region, detail, t.resize)
 		if err != nil {
-			return agent.ToolResult{}, regionError(err, raw, mime)
+			return types.ToolResult{}, regionError(err, raw, mime)
 		}
 		data, used = out, u
 	} else {
-		data = agent.MaybeResizeImage(raw, mime, detail, t.resize)
+		data = MaybeResizeImage(raw, mime, detail, t.resize)
 	}
-	w, h := agent.ImageDimensions(data, mime)
+	w, h := ImageDimensions(data, mime)
 	name := filepath.Base(full)
-	ref := agent.ImageRef{
+	ref := types.ImageRef{
 		MIME:   mime,
 		Data:   base64.StdEncoding.EncodeToString(data),
 		Name:   name,
@@ -124,22 +124,22 @@ func (t *Tool) read(args readArgs) (agent.ToolResult, error) {
 	}
 	if args.Region != nil {
 		text := fmt.Sprintf(MsgReadImageRegionFmt, name, dimensionsText(origW, origH), used.X, used.Y, used.Width, used.Height, dimensionsText(w, h), formatBytes(len(data)))
-		return agent.ToolResult{Text: text, Images: []agent.ImageRef{ref}}, nil
+		return types.ToolResult{Text: text, Images: []types.ImageRef{ref}}, nil
 	}
 	if w != origW || h != origH {
-		return agent.ToolResult{Text: fmt.Sprintf(MsgReadImageScaledFmt, name, dimensionsText(w, h), formatBytes(len(data)), dimensionsText(origW, origH)), Images: []agent.ImageRef{ref}}, nil
+		return types.ToolResult{Text: fmt.Sprintf(MsgReadImageScaledFmt, name, dimensionsText(w, h), formatBytes(len(data)), dimensionsText(origW, origH)), Images: []types.ImageRef{ref}}, nil
 	}
-	return agent.ToolResult{Text: fmt.Sprintf(MsgReadImageFmt, name, dimensionsText(w, h), formatBytes(len(data))), Images: []agent.ImageRef{ref}}, nil
+	return types.ToolResult{Text: fmt.Sprintf(MsgReadImageFmt, name, dimensionsText(w, h), formatBytes(len(data))), Images: []types.ImageRef{ref}}, nil
 }
 
 func regionError(err error, raw []byte, mime string) error {
 	switch {
-	case errors.Is(err, agent.ErrImageRegionUnsupported):
+	case errors.Is(err, ErrImageRegionUnsupported):
 		return fmt.Errorf(MsgRegionUnsupported)
-	case errors.Is(err, agent.ErrImageRegionInvalid):
+	case errors.Is(err, ErrImageRegionInvalid):
 		return fmt.Errorf(MsgRegionInvalid)
-	case errors.Is(err, agent.ErrImageRegionEmpty):
-		w, h := agent.ImageDimensions(raw, mime)
+	case errors.Is(err, ErrImageRegionEmpty):
+		w, h := ImageDimensions(raw, mime)
 		return fmt.Errorf(MsgRegionOutside, dimensionsText(w, h))
 	}
 	return fmt.Errorf(MsgRegionCropFail, err)
@@ -181,4 +181,22 @@ func formatBytes(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/(1<<10))
 	}
 	return fmt.Sprintf("%dB", n)
+}
+
+func toolDef(name, desc, params string) types.ToolDef {
+	return types.ToolDef{Type: "function", Function: types.ToolFunction{
+		Name:        name,
+		Description: desc,
+		Parameters:  json.RawMessage(params),
+	}}
+}
+
+func normalizeImageDetail(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	for _, d := range types.ImageDetails {
+		if v == d {
+			return v
+		}
+	}
+	return ""
 }

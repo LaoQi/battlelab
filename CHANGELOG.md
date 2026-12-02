@@ -1,3 +1,31 @@
+## 2026-12-02 refactor(tools): 抽 `tools/types` 契约包，`tools/*` 不再依赖 `agent`
+
+**问题**：`tools/*` 各自只用 `agent` 的 5–16 个契约符号（`Tool`/`ToolDef`/`ToolResult`/`ImageRef`/两条文案常量/图像原语），
+却因此背上 `agent` 的整棵依赖树——`tools/shell` 217 个依赖、`tools/image` 与 `tools/builtin` 各 212 个，其中绝大多数是
+`agent` 的 LLM 与会话实现（`net/http`、`image/*`、`archive/zip`）。契约与实现混在一个包里，工具侧没法只拿契约。
+
+**改法**：
+- 新增 `tools/types`（零内部依赖叶子）：`Tool`/`Interactive` 接口，`ToolDef`/`ToolFunction`/`ToolResult`/`ImageRef`/`FuncTool`
+  结构体，`MsgErrPrefix`/`MsgParseArgs`/`DefaultImageMaxBytes` 常量与 `ImageDetails` 数据。按「只放类型与数据」的口径，
+  包内只保留 `FuncTool` 三个字段转发方法，归一化/裁剪缩放/取值一律不进。
+- `agent` 侧改为别名：`Tool`/`Interactive`/`ToolResult`/`ToolDef`/`ToolFunction`/`ImageRef` 与两条常量全部
+  `= types.X`，`agent.X` 保持可用；`NewTool`/`NewToolDef` 留在 `agent`（ivan 三处在用），内部转 `types.FuncTool`/`types.ToolDef`。
+- `ImageRef` 的三个取值方法（`DetailValue`/`URLValue`/`Present`）改为 `agent` 包内函数
+  `imageDetailValue`/`imageURLValue`/`imagePresent`——别名类型不能挂方法，唯一消费者是 `agent` 的 LLM 序列化路径。
+- `agent/image_data.go`（391 行）整份迁 `tools/image/data.go`：实测 `agent` 内部零调用，只服务 `tools/image`。
+  `NormalizeImageDetail` 在两处各留一份本地实现（契约包不放函数）：`agent` 保留导出名，`tools/image` 用 `normalizeImageDetail`。
+- `SniffImageMIME` 不再经 `net/http.DetectContentType`，改为受支持四格式的魔数直判（PNG/JPEG/GIF/WebP）；
+  不支持的输入原本就被 `NormalizeImageMIME` 归一成空串，行为等价，`tools/image` 因此甩掉 `net/http` 整条链。
+
+**收益**（`go list -deps` 实测）：`tools/shell` 217→87、`tools/builtin` 212→77、`tools/image` 212→93、`tools` 220→104、
+`agent` 211→201；`go list -deps ./tools/... | grep battlelab/agent` 为空。
+
+**验证**：`gofmt -l` 干净、`go build ./...`、`go vet ./...`、`go test ./...`（7 包全绿）、`make cross`（darwin/windows 逐包 vet +
+测试编译）；tanya 与 ivan `go build/vet/test ./...` 全绿，**源码零改动**（别名兜住）。
+
+**测试迁移**：`agent/image_data_test.go` → `tools/image/data_test.go`（package image），与既有用例合并时去掉重复的
+`buildExifAPP1`/`orientedJPEG`；`agent/image_test.go` 的 `ImageRef` 方法调用改为包内函数。
+
 ## 2026-12-01 chore(deps): golang.org/x/sys v0.48.0 → v0.50.0
 
 例行升级本仓唯一的第三方依赖（`go.mod` 里另一项是标准库之外无）。`x/sys` 只被终端层用：

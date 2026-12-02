@@ -1,10 +1,10 @@
 package tools
 
 import (
-	"github.com/LaoQi/battlelab/agent"
 	"github.com/LaoQi/battlelab/tools/builtin"
 	"github.com/LaoQi/battlelab/tools/image"
 	"github.com/LaoQi/battlelab/tools/shell"
+	"github.com/LaoQi/battlelab/tools/types"
 	"github.com/LaoQi/battlelab/vbash"
 )
 
@@ -35,12 +35,12 @@ func Shell(o Options) (*shell.Tool, error) {
 	})
 }
 
-func Standard(o Options) ([]agent.Tool, error) {
+func Standard(o Options) ([]types.Tool, error) {
 	sh, err := Shell(o)
 	if err != nil {
 		return nil, err
 	}
-	list := []agent.Tool{sh, image.New(image.Config{
+	list := []types.Tool{sh, image.New(image.Config{
 		Workspace: o.Workspace,
 		Home:      o.Home,
 		MaxBytes:  o.ImageMaxBytes,

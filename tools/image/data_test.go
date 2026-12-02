@@ -1,4 +1,4 @@
-package agent
+package image
 
 import (
 	"bytes"
@@ -53,27 +53,6 @@ func dataJPEG(t *testing.T, img image.Image) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
-}
-
-func buildExifAPP1(orientation int) []byte {
-	payload := []byte("Exif\x00\x00")
-	payload = append(payload,
-		'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
-		0x01, 0x00,
-		0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00,
-		byte(orientation), 0x00, 0x00, 0x00,
-		0x00, 0x00, 0x00, 0x00,
-	)
-	size := len(payload) + 2
-	head := []byte{0xFF, 0xE1, byte(size >> 8), byte(size)}
-	return append(head, payload...)
-}
-
-func orientedJPEG(t *testing.T, img image.Image, orientation int) []byte {
-	t.Helper()
-	base := dataJPEG(t, img)
-	out := append([]byte{0xFF, 0xD8}, buildExifAPP1(orientation)...)
-	return append(out, base[2:]...)
 }
 
 func TestImageDimensionsOrientationSwap(t *testing.T) {

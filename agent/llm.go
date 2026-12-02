@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/LaoQi/battlelab/tools/types"
 	"net/http"
 	"sort"
 	"strings"
@@ -88,14 +89,10 @@ type ToolCall struct {
 	} `json:"function"`
 }
 
-type ToolDef struct {
-	Type     string `json:"type"`
-	Function struct {
-		Name        string          `json:"name"`
-		Description string          `json:"description"`
-		Parameters  json.RawMessage `json:"parameters"`
-	} `json:"function"`
-}
+type (
+	ToolDef      = types.ToolDef
+	ToolFunction = types.ToolFunction
+)
 
 // LLMRequest 是一次请求的完整形态：除链路配置（BaseURL/APIKey/模型/协议/重试）
 // 外，一次请求需要什么都在这里。零值 Tools 即「本次不带工具」——不带工具是请求
@@ -268,7 +265,7 @@ func chatWireMessages(messages []Message, detail string) []any {
 
 func hasImages(images []ImageRef) bool {
 	for _, img := range images {
-		if img.Present() {
+		if imagePresent(img) {
 			return true
 		}
 	}
@@ -287,13 +284,13 @@ func newChatPartsMessage(m Message, images []ImageRef, detail string) chatPartsM
 		parts = append(parts, chatContentPart{Type: "text", Text: m.Content})
 	}
 	for _, img := range images {
-		url := img.URLValue()
+		url := imageURLValue(img)
 		if url == "" {
 			continue
 		}
 		parts = append(parts, chatContentPart{
 			Type:     "image_url",
-			ImageURL: &chatImageURL{URL: url, Detail: img.DetailValue(detail)},
+			ImageURL: &chatImageURL{URL: url, Detail: imageDetailValue(img, detail)},
 		})
 	}
 	return chatPartsMessage{Role: m.Role, Content: parts, Name: m.Name}

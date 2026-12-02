@@ -188,25 +188,25 @@ func TestEstimateImageTokens(t *testing.T) {
 }
 
 func TestImageRefValueHelpers(t *testing.T) {
-	if got := (ImageRef{MIME: "image/png", Data: "AAAA"}).URLValue(); got != "data:image/png;base64,AAAA" {
+	if got := imageURLValue(ImageRef{MIME: "image/png", Data: "AAAA"}); got != "data:image/png;base64,AAAA" {
 		t.Errorf("data URL: %q", got)
 	}
-	if got := (ImageRef{Data: "AAAA"}).URLValue(); got != "data:image/png;base64,AAAA" {
+	if got := imageURLValue(ImageRef{Data: "AAAA"}); got != "data:image/png;base64,AAAA" {
 		t.Errorf("缺 MIME 应回落到 png: %q", got)
 	}
-	if got := (ImageRef{URL: "https://x/y.png", Data: "AAAA"}).URLValue(); got != "data:image/png;base64,AAAA" {
+	if got := imageURLValue(ImageRef{URL: "https://x/y.png", Data: "AAAA"}); got != "data:image/png;base64,AAAA" {
 		t.Errorf("Data 优先于 URL: %q", got)
 	}
-	if (ImageRef{}).Present() {
+	if imagePresent(ImageRef{}) {
 		t.Error("空引用不应可发送")
 	}
-	if got := (ImageRef{Detail: "HIGH"}).DetailValue("low"); got != "high" {
+	if got := imageDetailValue(ImageRef{Detail: "HIGH"}, "low"); got != "high" {
 		t.Errorf("detail 应归一化: %q", got)
 	}
-	if got := (ImageRef{Detail: "bogus"}).DetailValue("low"); got != "low" {
+	if got := imageDetailValue(ImageRef{Detail: "bogus"}, "low"); got != "low" {
 		t.Errorf("非法 detail 应回落: %q", got)
 	}
-	if got := (ImageRef{}).DetailValue(""); got != "" {
+	if got := imageDetailValue(ImageRef{}, ""); got != "" {
 		t.Errorf("无 detail 且无回落应留空: %q", got)
 	}
 }

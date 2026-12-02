@@ -3,20 +3,13 @@ package agent
 import (
 	"math"
 	"strings"
+
+	"github.com/LaoQi/battlelab/tools/types"
 )
 
-type ImageRef struct {
-	MIME   string `json:"mime,omitempty"`
-	Data   string `json:"data,omitempty"`
-	URL    string `json:"url,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Bytes  int    `json:"bytes,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-	Detail string `json:"detail,omitempty"`
-}
+type ImageRef = types.ImageRef
 
-var ImageDetails = []string{"low", "high", "original", "auto"}
+var ImageDetails = types.ImageDetails
 
 func NormalizeImageDetail(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
@@ -28,14 +21,14 @@ func NormalizeImageDetail(v string) string {
 	return ""
 }
 
-func (r ImageRef) DetailValue(fallback string) string {
+func imageDetailValue(r ImageRef, fallback string) string {
 	if d := NormalizeImageDetail(r.Detail); d != "" {
 		return d
 	}
 	return NormalizeImageDetail(fallback)
 }
 
-func (r ImageRef) URLValue() string {
+func imageURLValue(r ImageRef) string {
 	if r.Data != "" {
 		mime := r.MIME
 		if mime == "" {
@@ -46,7 +39,7 @@ func (r ImageRef) URLValue() string {
 	return r.URL
 }
 
-func (r ImageRef) Present() bool { return r.URLValue() != "" }
+func imagePresent(r ImageRef) bool { return imageURLValue(r) != "" }
 
 func ImageNames(images []ImageRef) string {
 	parts := make([]string, 0, len(images))
@@ -63,7 +56,7 @@ func ImageNames(images []ImageRef) string {
 	return strings.Join(parts, MsgImageNameSep)
 }
 
-const DefaultImageMaxBytes = 10 << 20
+const DefaultImageMaxBytes = types.DefaultImageMaxBytes
 
 const (
 	imageTokensMax   = 1024

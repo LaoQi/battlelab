@@ -1,10 +1,14 @@
 package agent
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/LaoQi/battlelab/tools/types"
+)
 
 const (
-	MsgErrPrefix   = "error: "
-	MsgParseArgs   = MsgErrPrefix + "参数解析失败: %v"
+	MsgErrPrefix   = types.MsgErrPrefix
+	MsgParseArgs   = types.MsgParseArgs
 	MsgUnknownTool = MsgErrPrefix + "未知工具 %s"
 )
 

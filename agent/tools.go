@@ -3,23 +3,15 @@ package agent
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/LaoQi/battlelab/tools/types"
 )
 
-type Tool interface {
-	Name() string
-	Definition() ToolDef
-	Invoke(ctx context.Context, argsJSON string) ToolResult
-}
-
-type Interactive interface {
-	Interactive(argsJSON string) bool
-}
-
-type ToolResult struct {
-	Text   string
-	Meta   any
-	Images []ImageRef
-}
+type (
+	Tool        = types.Tool
+	Interactive = types.Interactive
+	ToolResult  = types.ToolResult
+)
 
 type toolRegistry struct {
 	tools []Tool
@@ -47,12 +39,11 @@ func (r *toolRegistry) lookup(name string) (Tool, bool) {
 }
 
 func NewToolDef(name, desc, params string) ToolDef {
-	var t ToolDef
-	t.Type = "function"
-	t.Function.Name = name
-	t.Function.Description = desc
-	t.Function.Parameters = json.RawMessage(params)
-	return t
+	return types.ToolDef{Type: "function", Function: types.ToolFunction{
+		Name:        name,
+		Description: desc,
+		Parameters:  json.RawMessage(params),
+	}}
 }
 
 func interactiveOf(t Tool, argsJSON string) bool {
@@ -63,25 +54,8 @@ func interactiveOf(t Tool, argsJSON string) bool {
 	return it.Interactive(argsJSON)
 }
 
-type funcTool struct {
-	name   string
-	desc   string
-	params string
-	fn     func(ctx context.Context, argsJSON string) ToolResult
-}
-
-func (f funcTool) Name() string { return f.name }
-
-func (f funcTool) Definition() ToolDef {
-	return NewToolDef(f.name, f.desc, f.params)
-}
-
-func (f funcTool) Invoke(ctx context.Context, argsJSON string) ToolResult {
-	return f.fn(ctx, argsJSON)
-}
-
 func NewTool(name, desc, params string, fn func(ctx context.Context, argsJSON string) ToolResult) Tool {
-	return funcTool{name: name, desc: desc, params: params, fn: fn}
+	return types.FuncTool{ToolName: name, ToolDesc: desc, ToolParams: params, Run: fn}
 }
 
 func assembleTools(registered []Tool, ctl configTarget, h handoffTarget) []Tool {

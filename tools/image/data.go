@@ -1,4 +1,4 @@
-package agent
+package image
 
 import (
 	"bytes"
@@ -10,7 +10,6 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
-	"net/http"
 	"strings"
 )
 
@@ -31,11 +30,10 @@ const (
 	ImageResizeLowSide = 512
 	ImageResizeSide    = 1300
 	JPEGQuality        = 85
-	sniffLen           = 512
 )
 
 func ResizeTargetSide(detail string) int {
-	if NormalizeImageDetail(detail) == "low" {
+	if normalizeImageDetail(detail) == "low" {
 		return ImageResizeLowSide
 	}
 	return ImageResizeSide
@@ -341,11 +339,17 @@ func NormalizeImageMIME(mime string) string {
 }
 
 func SniffImageMIME(data []byte) string {
-	head := data
-	if len(head) > sniffLen {
-		head = head[:sniffLen]
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
+		return "image/jpeg"
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		return "image/gif"
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "image/webp"
 	}
-	return NormalizeImageMIME(http.DetectContentType(head))
+	return ""
 }
 
 func ImageDimensions(data []byte, mime string) (int, int) {

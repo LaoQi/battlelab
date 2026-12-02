@@ -10,24 +10,24 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/LaoQi/battlelab/agent"
+	"github.com/LaoQi/battlelab/tools/types"
 )
 
-func Tools() []agent.Tool {
-	return []agent.Tool{
-		agent.NewTool("get_time", "获取当前日期时间（含时区）", `{"type":"object","properties":{}}`,
-			func(context.Context, string) agent.ToolResult {
-				return agent.ToolResult{Text: time.Now().Format("2006-01-02 15:04:05 -0700 MST (Monday)")}
+func Tools() []types.Tool {
+	return []types.Tool{
+		funcTool("get_time", "获取当前日期时间（含时区）", `{"type":"object","properties":{}}`,
+			func(context.Context, string) types.ToolResult {
+				return types.ToolResult{Text: time.Now().Format("2006-01-02 15:04:05 -0700 MST (Monday)")}
 			}),
-		agent.NewTool("get_env", "获取指定环境变量的值（疑似敏感的变量会被拒绝）",
+		funcTool("get_env", "获取指定环境变量的值（疑似敏感的变量会被拒绝）",
 			`{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"description":"环境变量名列表"}},"required":["names"]}`,
-			func(_ context.Context, argsJSON string) agent.ToolResult {
-				return agent.ToolResult{Text: runGetEnv(argsJSON)}
+			func(_ context.Context, argsJSON string) types.ToolResult {
+				return types.ToolResult{Text: runGetEnv(argsJSON)}
 			}),
-		agent.NewTool("calc", "计算四则运算表达式，支持 + - * / % 与括号",
+		funcTool("calc", "计算四则运算表达式，支持 + - * / % 与括号",
 			`{"type":"object","properties":{"expression":{"type":"string","description":"算数表达式，如 (1+2)*3/4"}},"required":["expression"]}`,
-			func(_ context.Context, argsJSON string) agent.ToolResult {
-				return agent.ToolResult{Text: runCalc(argsJSON)}
+			func(_ context.Context, argsJSON string) types.ToolResult {
+				return types.ToolResult{Text: runCalc(argsJSON)}
 			}),
 	}
 }
@@ -37,7 +37,7 @@ func runGetEnv(argsJSON string) string {
 		Names []string `json:"names"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf(agent.MsgParseArgs, err)
+		return fmt.Sprintf(types.MsgParseArgs, err)
 	}
 	var b strings.Builder
 	for _, n := range args.Names {
@@ -61,7 +61,7 @@ func runCalc(argsJSON string) string {
 		Expression string `json:"expression"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return fmt.Sprintf(agent.MsgParseArgs, err)
+		return fmt.Sprintf(types.MsgParseArgs, err)
 	}
 	v, err := calcEval(args.Expression)
 	if err != nil {
@@ -186,4 +186,8 @@ func (p *calcParser) parseFactor() (float64, error) {
 		return 0, fmt.Errorf(MsgCalcWantNumber, p.i+1)
 	}
 	return strconv.ParseFloat(p.s[start:p.i], 64)
+}
+
+func funcTool(name, desc, params string, fn func(ctx context.Context, argsJSON string) types.ToolResult) types.Tool {
+	return types.FuncTool{ToolName: name, ToolDesc: desc, ToolParams: params, Run: fn}
 }

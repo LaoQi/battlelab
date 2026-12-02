@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/LaoQi/battlelab/agent"
+	"github.com/LaoQi/battlelab/tools/types"
 	"github.com/LaoQi/battlelab/vbash"
 )
 
@@ -86,8 +86,8 @@ func New(cfg Config) (*Tool, error) {
 
 func (t *Tool) Name() string { return "run_shell" }
 
-func (t *Tool) Definition() agent.ToolDef {
-	return agent.NewToolDef(t.Name(), t.toolDesc(), runShellParams())
+func (t *Tool) Definition() types.ToolDef {
+	return toolDef(t.Name(), t.toolDesc(), runShellParams())
 }
 
 func (t *Tool) Interactive(argsJSON string) bool {
@@ -95,10 +95,10 @@ func (t *Tool) Interactive(argsJSON string) bool {
 	return err == nil && args.Interactive
 }
 
-func (t *Tool) Invoke(ctx context.Context, argsJSON string) agent.ToolResult {
+func (t *Tool) Invoke(ctx context.Context, argsJSON string) types.ToolResult {
 	args, err := parseRunArgs(argsJSON)
 	if err != nil {
-		return agent.ToolResult{Text: fmt.Sprintf(agent.MsgParseArgs, err)}
+		return types.ToolResult{Text: fmt.Sprintf(types.MsgParseArgs, err)}
 	}
 	res := t.run(ctx, request{
 		Command:     args.Command,
@@ -106,7 +106,7 @@ func (t *Tool) Invoke(ctx context.Context, argsJSON string) agent.ToolResult {
 		Interactive: args.Interactive,
 		Cwd:         args.Cwd,
 	})
-	return agent.ToolResult{Text: res.String(), Meta: res}
+	return types.ToolResult{Text: res.String(), Meta: res}
 }
 
 func (t *Tool) run(ctx context.Context, req request) *Result {
@@ -248,4 +248,12 @@ func shellSyntaxHint(kind Kind) string {
 func runShellParams() string {
 	return fmt.Sprintf(`{"type":"object","properties":{"command":{"type":"string","description":"要执行的命令"},"cwd":{"type":"string","description":"命令执行目录，默认当前工作区"},"timeout":{"type":"integer","description":"超时秒数，默认 %d（interactive 时 %d），最大 %d"},"interactive":{"type":"boolean","description":"命令需要用户在终端应答（sudo/ssh/gpg/read 等交互提示）时置 true，否则命令拿不到终端、无法应答"}},"required":["command"]}`,
 		TimeoutSec, InteractiveTimeoutSec, TimeoutLimit)
+}
+
+func toolDef(name, desc, params string) types.ToolDef {
+	return types.ToolDef{Type: "function", Function: types.ToolFunction{
+		Name:        name,
+		Description: desc,
+		Parameters:  json.RawMessage(params),
+	}}
 }
