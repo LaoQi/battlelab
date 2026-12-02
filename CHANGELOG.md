@@ -1,3 +1,15 @@
+## 2026-12-02 feat(tools/shell): `Invocation.Quote` 接管 shell 引号规则
+
+**起因**：`tanya/repl/notify` 里有一份按 `Kind` 分支的引号实现（posix `'\''`、PowerShell `''`、cmd `""`），
+判据却是 `shell.Invocation.Kind`——引号规则是解释器的语法知识，散在前台等于让前台替 shell 做语法决定；
+`notify` 的模板渲染又离不开它，于是 `tanya/repl` 的生产代码被迫 import `tools/shell`。
+
+**改法**：`tools/shell` 给 `Invocation` 加 `Quote(string) string`，三个 `Kind` 的分支与原来的实现逐字节等价；
+tanya 侧删掉 `notify.Quote`，改由 `main` 注入 `inv.Quote`。用例随之下沉为 `tools/shell` 的 `TestInvocationQuote`。
+
+**验证**：`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿、`make cross`（darwin/windows）OK；
+tanya 侧同批改动后 build/vet/test 全绿、`render_audit` 无变化；ivan 源码零改动、build/vet/test 全绿。
+
 ## 2026-12-02 refactor(tools): `ToolResult.Meta` 换成类型化的 `Output`，结构化结果只留一种形状
 
 **问题**：`Meta any` 让「结构化结果」成为空接口，前台必须自己断言具体类型（`tanya` 断言 `*shell.Result`）——

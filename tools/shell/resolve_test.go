@@ -166,3 +166,20 @@ func TestResolveBadOverride(t *testing.T) {
 		t.Error("不可用的 shell 覆盖应报错")
 	}
 }
+
+func TestInvocationQuote(t *testing.T) {
+	cases := []struct {
+		kind Kind
+		in   string
+		want string
+	}{
+		{KindPosix, "it's ok", `'it'\''s ok'`},
+		{KindPowerShell, "it's ok", `'it''s ok'`},
+		{KindCmd, `say "hi"`, `"say ""hi"""`},
+	}
+	for _, c := range cases {
+		if got := (Invocation{Kind: c.kind}).Quote(c.in); got != c.want {
+			t.Errorf("kind %v 引号不符: got %q want %q", c.kind, got, c.want)
+		}
+	}
+}

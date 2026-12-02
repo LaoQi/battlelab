@@ -105,6 +105,18 @@ type Invocation struct {
 	Builtin bool
 }
 
+// Quote 把 s 包成该 shell 的字面量：值自带引号，调用方不必也不该再加外层引号。
+func (inv Invocation) Quote(s string) string {
+	switch inv.Kind {
+	case KindPowerShell:
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	case KindCmd:
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+	default:
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+}
+
 // Resolve 按 run_shell 同一套解析（配置覆盖 > 平台探测）出 shell 入口，供环境段与通知命令等旁路复用。
 func Resolve(override string) (Invocation, error) {
 	return resolve(override, exec.LookPath)
