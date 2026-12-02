@@ -1,3 +1,20 @@
+## 2026-12-03 feat(tools/shell): `ShellRuntime` 收拢接入 shell 的仪式与顺序
+
+**起因**：接入 shell 的步骤（`Resolve` → `IsBuiltin` → `vbash.EnableSubreaper()` → `vbash.NewFence()` →
+`Config{Fence}` → `defer Reap()`）没有代码载体，只以一段 `main` 实现存在。顺序错了不报错，只是漏收割或漏 subreaper；
+第三个前台要么抄这段，要么踩坑。
+
+**改法**：新增 `tools/shell/runtime.go`：
+- `ShellRuntimeConfig{Shell, Home, Workspace, Console, Programs, Environ, Interactive}`，构造时一次给足；
+- `NewShellRuntime` 做 `Resolve`，仅当 `Interactive` 为真且配置指向内置解释器时才接 subreaper 与围栏；
+- `Config()` 交给 `shell.New`；`Runner()` 是旁路执行（工作区与环境现取、stdio 接空设备、带围栏）；
+- `Quote`/`ShellName`/`EnvLines`（`TIMEOUT`/`OUTPUT` 两行，文案落 `messages.go`）/`Close`（`sync.Once` + `Reap`，可重复调用）。
+- 门面出口 `ShellRuntime`/`ShellRuntimeConfig`/`NewShellRuntime`。
+
+**验证**：新增五个用例（Config 映射、Runner 在工作区执行、EnvLines、Close 幂等、Quote/ShellName）；
+`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿、`make cross`（darwin/windows）OK；
+tanya 同批接入后 build/vet/test 全绿、`render_audit` 19 项 PASS（工具块逐字节不变）；ivan 零改动。
+
 ## 2026-12-03 refactor(tools): `Console`/`Lease` 归入工具契约，`shell` 与 `readline` 两侧改别名
 
 **起因**：终端所有权契约 `Console`/`Lease` 定义在 `tools/shell`，而 tanya 的 `readline.Console` 方法签名与它逐字相同，

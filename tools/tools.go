@@ -35,6 +35,10 @@ func Shell(o Options) (*shell.Tool, error) {
 	})
 }
 
+func NewShellRuntime(cfg ShellRuntimeConfig) (*ShellRuntime, error) {
+	return shell.NewShellRuntime(cfg)
+}
+
 func Standard(o Options) ([]types.Tool, error) {
 	sh, err := Shell(o)
 	if err != nil {

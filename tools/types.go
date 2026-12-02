@@ -1,6 +1,9 @@
 package tools
 
-import "github.com/LaoQi/battlelab/tools/types"
+import (
+	"github.com/LaoQi/battlelab/tools/shell"
+	"github.com/LaoQi/battlelab/tools/types"
+)
 
 // 工具契约在此转出口：实现工具、读工具结果与渲染层用这些名字，不必直接引 tools/types。
 type (
@@ -16,6 +19,9 @@ type (
 	FuncTool     = types.FuncTool
 	Console      = types.Console
 	Lease        = types.Lease
+
+	ShellRuntime       = shell.ShellRuntime
+	ShellRuntimeConfig = shell.ShellRuntimeConfig
 )
 
 const (
