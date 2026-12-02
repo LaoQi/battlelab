@@ -5,6 +5,9 @@ package types
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
 	"time"
 )
 
@@ -13,6 +16,18 @@ type Tool interface {
 	Name() string
 	Definition() ToolDef
 	Invoke(ctx context.Context, argsJSON string) ToolResult
+}
+
+// Console 是终端所有权：工具执行需要读取或独占终端时，向调用方借出。
+type Console interface {
+	LendStdin() (Lease, error)
+	LendFull(cmd *exec.Cmd, capture io.Writer) (Lease, error)
+}
+
+// Lease 是借出的终端；Release 必须幂等（同一租约可安全地多次调用）。
+type Lease interface {
+	Stdin() *os.File
+	Release()
 }
 
 // Interactive 由需要独占终端的工具实现。

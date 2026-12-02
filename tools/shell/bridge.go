@@ -4,18 +4,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+
+	"github.com/LaoQi/battlelab/tools/types"
 )
 
-// Release 归还借出的终端；必须幂等（同一租约可安全地多次调用）。
-type Lease interface {
-	Stdin() *os.File
-	Release()
-}
+type Lease = types.Lease
 
-type Console interface {
-	LendStdin() (Lease, error)
-	LendFull(cmd *exec.Cmd, capture io.Writer) (Lease, error)
-}
+type Console = types.Console
 
 type nullLease struct{}
 

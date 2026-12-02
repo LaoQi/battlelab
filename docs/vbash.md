@@ -2,7 +2,7 @@
 
 > 归属（2026-11-04）：本文与 `testdata/vbash-bench/` 一起引入。用途是给 `tools/shell` 的
 > 一个可能演进方向——**用自建虚拟 bash 替代外部 shell 进程**——提供事实依据与回归基准。
-> 相关文档：`shell-tool.md`（`run_shell` 现状与 `Console`/`Lease` 契约）。
+> 相关文档：`shell-tool.md`（`run_shell` 现状与 `Console`/`Lease` 契约，类型定义在 `tools/types`）。
 
 状态：**分析完成，基准可用**；虚拟 bash 本身尚未实施，本文不含任何实现承诺。
 
@@ -134,7 +134,7 @@ T0+T1 = **67.5%**，只需要一个"能正确切分、执行、传退出码"的�
 | 系统/硬件（`adb`/`debugfs`/`pkill`/`systemctl`…） | 2.1% | **不可虚拟，透传** |
 
 因此合理的边界是：**虚拟 bash 负责"解析 + 展开 + 内建 + vfs 上的文件工具"，把构建/系统/网络三类透传宿主。**
-这与 `tools/shell` 现有 `Console`/`Lease` 契约并不冲突——透传部分仍走 `exec`。
+这与 `tools/types` 的 `Console`/`Lease` 契约并不冲突——透传部分仍走 `exec`。
 
 ## 7 建议的实施顺序
 
@@ -176,7 +176,7 @@ T0+T1 = **67.5%**，只需要一个"能正确切分、执行、传退出码"的�
 - **不追求 bash 兼容**。语料中真实语法错误率 <0.1%，corner case 无收益。
 - **不虚拟构建/系统/网络命令**。`go`/`python3`/`adb`/`systemctl` 等直接透传。
 - **不实现作业控制**（`jobs`/`fg`/`bg`/`wait` 语义），行尾 `&` 只占 0.46%。
-- **不改 `tools/shell` 的 `Console`/`Lease` 契约**。透传路径仍走 `exec`，虚拟层是它的一个可选前置。
+- **不改 `tools/types` 的 `Console`/`Lease` 契约**。透传路径仍走 `exec`，虚拟层是它的一个可选前置。
 
 ## 11 遗留
 

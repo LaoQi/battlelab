@@ -14,6 +14,8 @@ type (
 	Chunk        = types.Chunk
 	ImageRef     = types.ImageRef
 	FuncTool     = types.FuncTool
+	Console      = types.Console
+	Lease        = types.Lease
 )
 
 const (

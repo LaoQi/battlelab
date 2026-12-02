@@ -1,3 +1,21 @@
+## 2026-12-03 refactor(tools): `Console`/`Lease` 归入工具契约，`shell` 与 `readline` 两侧改别名
+
+**起因**：终端所有权契约 `Console`/`Lease` 定义在 `tools/shell`，而 tanya 的 `readline.Console` 方法签名与它逐字相同，
+却因接口类型不同名而无法互相满足——`main` 于是写了一个 `consoleForShell` 适配器，里面还有两处未检查断言 `l.(shell.Lease)`。
+它们与 `Tool` 同属「接进来必须实现」的契约，放在实现包里是位置错。
+
+**改法**：
+- `tools/types` 新增 `Console`/`Lease`（与 `Tool`/`Interactive` 同级）；`tools/shell/bridge.go` 改为 `= types.X` 两个别名，
+  shell 内部零改动。
+- `tools` 门面转出口 `Console`/`Lease`。
+- tanya 侧 `readline.Lease` 改 `= tools.Lease`，实现方与门面接口因此逐字匹配；`main` 删适配器与两处断言，直接注入
+  `readline.NewConsole()`，适配器专属测试一并删除。
+
+**影响（破坏性）**：`shell.Console`/`shell.Lease` 从定义变为别名（源码兼容）；tanya 的 `readline` 为别名而 import `tools` 门面。
+
+**验证**：`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿、`make cross`（darwin/windows）OK；
+tanya build/vet/test 全绿、`make cross` OK、`make build && python3 scripts/render_audit.py` 19 项 PASS；ivan 零改动、全绿。
+
 ## 2026-12-03 refactor(tools): 工具契约改由 `tools` 转出口，`agent` 只留它 API 需要的名字
 
 **起因**：工具契约定义在 `tools/types`，但 `agent` 又镜像导出了 7 个类型 + 2 个常量。查使用面：`Output`/`Stream`/`Chunk`
