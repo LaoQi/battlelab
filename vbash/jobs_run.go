@@ -34,7 +34,7 @@ func backgroundCommand(and *AndOr) *Command {
 		return nil
 	}
 	pl := and.Pipes[0].Pipeline
-	if pl == nil || pl.Bang || len(pl.Commands) != 1 {
+	if pl == nil || pl.Bang || pl.Timed || len(pl.Commands) != 1 {
 		return nil
 	}
 	cmd := pl.Commands[0]

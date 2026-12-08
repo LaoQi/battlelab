@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type Runner struct {
@@ -326,6 +327,26 @@ func (r *Runner) runPipeline(pl *Pipeline, io *IO) (int, error) {
 	// 一个作业 = 一条管道：整条管道共用一个 id。
 	id := nextJobID()
 	r.jobID = id
+	if !pl.Timed {
+		return r.runPipelineBody(pl, io, id)
+	}
+	start := time.Now()
+	user0, sys0 := rusageNow()
+	code, err := r.runPipelineBody(pl, io, id)
+	user1, sys1 := rusageNow()
+	r.reportTime(pl, io.Err, time.Since(start), user1-user0, sys1-sys0)
+	return code, err
+}
+
+func (r *Runner) runPipelineBody(pl *Pipeline, io *IO, id uint32) (int, error) {
+	if len(pl.Commands) == 0 {
+		code := 0
+		if pl.Bang {
+			code = btoi(code == 0)
+		}
+		r.Env.SetStatus(code)
+		return code, nil
+	}
 	if len(pl.Commands) == 1 {
 		code, err := r.runCommand(pl.Commands[0], io)
 		if pl.Bang && err == nil {

@@ -56,6 +56,7 @@ tool, err := shell.New(shell.Config{
 | **函数** | `name() { …; }` 定义与调用、位置参数、`$#`、`shift`、`return N`、递归、`local`（仅函数内） |
 | **分组** | `( … )` 子 shell（`cd`/变量不回传）、`{ …; }` 花括号分组（共享环境） |
 | **循环控制** | `break`/`continue`，支持 `break 2` 深度 |
+| **time 关键字** | 管道级保留字：只在管道首（`!` 前后均可）识别，范围是整条管道；`&&`/`\|\|` 链每条各自计时；重复 `time` 前缀（`time time cmd`）仍只出一个计时块。选项至多一个 `-p`、其后至多一个 `--`（两者都出 POSIX 格式），其余 `-x` 之类按命令名处理（127）；`time` 后无命令则计时空管道（退出码 0）。退出码透传。计时块写**管道自身重定向之前**的 fd 2（`time cmd 2>/dev/null` 仍打印，`{ time …; } 2>&1` 能捕获，`$(time …)` 捕获不到），命令 stderr 先出、计时块最后，`set -e` 下照常打印后退出。默认格式 `\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS`（长格式按分钟拆分，无小时档），`-p` 出 `real %2R\nuser %2U\nsys %2S` 并覆盖 `TIMEFORMAT`。`TIMEFORMAT` 只认 `%` 序列：不做变量展开、反斜杠不转义、`%%`→`%`、末尾孤立 `%` 当字面、`%[p][l]R\|U\|S\|E`（`p` 单位数、缺省 3、大于 6 封顶 6；`l` = `MmS.ssss`；`E` 即 real）、`%P` CPU 百分比（`<整数>.00`）；空串完全不输出；未知转换符（含末尾的 `%3`/`%l`）报 ``TIMEFORMAT: `x': invalid format character`` 且完全不输出计时，管道照跑、退出码不受影响。小数进位溢出与 bash 同（`%1R` 在 0.96s 上打 `0.:`） |
 | **`set` 选项** | `set -e`（含 bash 的三条例外）、`set -u`（未绑定变量：`$VAR` 与 `${VAR}`、`${#V}`、`${V^^}`、`${V:off}`、`${V#p}`、`${V/p/r}` 同样触发；带默认值的 `:-`/`-`/`:=`/`=`/`:+`/`+`/`?`/`:?` 不受影响；诊断 + 退出码 127）、`set -o pipefail`（管道取首个非零段）、`set -C`/`set -o noclobber`（禁 `>` 覆盖已存在文件）、`set -x` 被接受（不打印）、`set --` 位置参数；支持选项簇 `-euo pipefail` 与 `-o`/`+o` 无参打印 |
 | **重定向** | `>` `>>` `<` `n>` `n>>` `2>&1` `>&2` `&>` `&>>` `>\|` `<>`（读写同文件，不截断）`<&` `>&`、`n<&m`/`n>&m` 复制（按方向取源）、`<&-`/`>&-` 关闭、`/dev/null` 内部映射；**fd 号对输入侧同样生效**（`exec 3< f` 装到 fd 3，不劫持 fd 0），配 `read -u N` 与 `<&N` 使用；**严格保序**（`2>&1 >f` ≠ `>f 2>&1`）；redirs 可挂在分组/复合命令上，**函数定义上的重定向按每次调用套用**（`f() { …; } > log`）；`set -C` 下 `>` 拒绝覆盖已存在文件（`>\|`/`>>`/`/dev/null` 不受限）；歧义重定向（目标为空或多字段）打诊断并只让该命令失败，脚本继续；`<<<` here-string：目标词按赋值口径展开（波浪号/变量/`$()`/`$(( ))`/`${}`/引号去除，**不分词、不 glob、不 brace 展开**），结果**无条件补一个换行**后装到该 fd 作输入，`n<<<` 前缀生效，同一命令上多个重定向后者胜，覆盖管道传来的 stdin |
 | **heredoc** | `<<EOF`、`<<-EOF`（剥前导 tab）、`<<'EOF'`（禁展开）、多 heredoc 队列、未闭合按 EOF 截断并告警；**未引用体内**支持 `$VAR` `${…}` `$( )`（含嵌套）`$(( ))`、`$*`（按 IFS 首字符）`$@`、`\$ \\ \`` 去一层反斜杠、行尾 `\` 续行 |
@@ -88,7 +89,7 @@ tool, err := shell.New(shell.Config{
 | `(( … ))` 算术命令 | `UnsupportedError`，提示改用 `$(( … ))` |
 | `\|&` | `UnsupportedError`，提示改用 `2>&1 \|` |
 | `;&` / `;;&` | `UnsupportedError`（`case` 分支符） |
-| `select` / `coproc` / `time` / `function` 关键字 | `UnsupportedError` |
+| `select` / `coproc` / `function` 关键字 | `UnsupportedError` |
 | 数组 `a=(1 2)`、`${a[1]}` | 语法错误 / bad substitution |
 | 嵌套超过 64 层（`$()` / `${}` / `$(( ))`） | `SyntaxError`，退出码 2（保护宿主不被撑爆内存） |
 | 别名 `alias`、`source`/`.`、`eval`、`declare`、`type`、`trap`、`ulimit`、`umask`、`getopts`、`mapfile`、`jobs`/`fg`/`bg`/`disown` | 按普通命令处理 → `command not found`（退出码 127） |
@@ -122,6 +123,9 @@ tool, err := shell.New(shell.Config{
 | `command -V`/`-v` 的 PATH 命中路径 | 每次都新鲜查找 | 读 shell 的 hash 表：程序被删/移走后仍报**陈旧**路径直到 `hash -r`（vbash 不复刻这个实现细节） |
 | `command -p` 用的默认 PATH | `plat.DefaultPath`（posix 为 `/usr/local/bin:/usr/bin:/bin`） | 读 `getconf PATH`（本机为 `/bin:/usr/bin`），故同一程序可能解析出不同绝对路径 |
 | `command -v` 的 shell 名前缀诊断 | `<ShellName>: line N: command: X: not found` | 前缀为调用时的 `$0`，两者形态可能不同（`/bin/bash` vs `bash`） |
+| `time` 的 `user`/`sys`（含 `%P`） | 进程级 rusage（self + children）差值：vbash 自身（Go 运行时）开销计入；由 Handler 承载、未起真子进程的外部命令不计入，故数值与 bash 不同（`time true` 的 `%P` 可达几十） | 真实子进程的 CPU 时间 |
+| Windows 上的 `user`/`sys` | 记 0（无 rusage），`real` 正常 | 有值 |
+| `!` 的重复与孤立 | 只识别一次：`! ! cmd`、`time ! ! cmd` 的第二个 `!` 按命令名处理（127）；孤立 `!`（`!;`）报语法错误，而 `time !;` 正常（取反的空管道，rc=1） | `!` 可重复（逐个取反）；孤立 `!` 是取反的空管道（rc=1） |
 | stderr 诊断文案 | 一律英文 + `line N`（`bash: line 1: f: No such file or directory`），不随 locale 变化 | 跟随 locale：本机 `LANG=zh_CN.UTF-8` 下为 `bash: 行 1: f: 没有那个文件或目录`；`LANG=C` 下与 vbash 同为英文 + `line N`。**只影响回显文案与 golden 录制口径，不影响语义、退出码与诊断触发条件** |
 
 ### 3.3.1 heredoc 体内 `$*` 与 `$@` 同现
@@ -375,6 +379,7 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 | `runner.go` `runner_control.go` `runner_group.go` `exec.go` `redirect.go` | 执行：列表/管道/复合命令/函数/分组/重定向/外部透传 |
 | `builtin.go` `test.go` `strconv.go` `exec_builtin.go` | 内建命令、`test` 运算、数字格式化、`exec` 持久重定向 |
 | `errexit.go` | `set -e` 判定 |
+| `timefmt.go` `timeusage_posix.go` `timeusage_windows.go` | `time` 计时：格式串解析与 `mkfmt` 移植、rusage 快照差值（Windows 记 0） |
 | `diag.go` `errors.go` | bash 对齐的诊断文案、`UnsupportedError`/`SyntaxError`/`RuntimeError`/`ExitRequest` |
 | `brace.go` | 大括号展开：字符级摊平后找括号对，嵌套/序列/步长/前导零 |
 | `printf.go` | `printf` 格式化：浮点/整数/字符串动词、标志位、精度、无效数字诊断 |

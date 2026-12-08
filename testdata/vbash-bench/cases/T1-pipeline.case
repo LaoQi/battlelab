@@ -328,3 +328,100 @@ command:
   read -r c <<< $(echo hi); printf '[%s]\n' "$c"
   read -r d <<< a\b; printf '[%s]\n' "$d"
   read -r e <<< 'a\b'; printf '[%s]\n' "$e"
+--- name: T1/064-time-basic
+# time 是管道级保留字；计时文本非确定，用组重定向抑制后只比 stdout 与退出码
+command:
+  { time echo hi; } 2>/dev/null
+
+--- name: T1/065-time-exit-code
+# 退出码透传：被计时管道失败不影响 $?
+command:
+  { time false; } 2>/dev/null; echo "rc=$?"
+
+--- name: T1/066-time-bang
+# time 与 ! 前后顺序任意，取反照常生效
+command:
+  { time ! false; } 2>/dev/null; echo "rc=$?"
+  { ! time false; } 2>/dev/null; echo "rc=$?"
+
+--- name: T1/067-time-pipeline-scope
+# 计时范围是整条管道（首段到末段），不是单条命令
+command:
+  { time { echo a; echo b; } | wc -l; } 2>/dev/null
+
+--- name: T1/068-time-andor-chain
+# && / || 链上每条管道各自计时、各自透传退出码
+command:
+  { time true; } 2>/dev/null && { time false; } 2>/dev/null; echo "rc=$?"
+  { time false; } 2>/dev/null || { time true; } 2>/dev/null; echo "rc=$?"
+
+--- name: T1/069-time-compound
+# 复合命令（for / 子 shell / 花括号组 / 函数）都能计时
+command:
+  { time for i in 1 2; do echo $i; done; } 2>/dev/null
+  { time (echo sub); } 2>/dev/null
+  { time { echo grp; }; } 2>/dev/null
+  f() { echo fn; }; { time f; } 2>/dev/null
+
+--- name: T1/070-time-null-command
+# time 后无命令：计时空管道，退出码 0；接 ! 则取反
+command:
+  { time; } 2>/dev/null; echo "rc=$?"
+  { time !; } 2>/dev/null; echo "rc=$?"
+
+--- name: T1/071-time-not-first-word
+# 管道非首段不认 time：退化成普通命令，rc=127
+command:
+  { echo hi | time cat; } 2>/dev/null; echo "rc=$?"
+
+--- name: T1/072-time-not-reserved
+# 赋值前缀、引号、反斜杠、command 之后的 time 都不是保留字
+command:
+  { x=1 time true; } 2>/dev/null; echo "rc=$?"
+  { 'time' true; } 2>/dev/null; echo "rc=$?"
+  { \time true; } 2>/dev/null; echo "rc=$?"
+  { command time true; } 2>/dev/null; echo "rc=$?"
+
+--- name: T1/073-time-herestring
+# time 与 here-string 组合
+command:
+  { time read -r x <<< hi; printf '[%s]\n' "$x"; } 2>/dev/null
+
+--- name: T1/074-time-command-substitution
+# 命令替换内的 time 照常计时，替换值只取 stdout
+command:
+  v=$( { time echo hi; } 2>/dev/null ); echo "[$v]"
+
+--- name: T1/075-time-assignment
+# 被计时的赋值在当前 shell 生效
+command:
+  { time x=1; } 2>/dev/null; echo "x=$x"
+
+--- name: T1/076-time-block-lines
+# 默认计时块固定 4 个换行（前导空行 + real/user/sys），写 fd 2
+command:
+  { time true; } 2>&1 | wc -l
+
+--- name: T1/077-time-posix-lines
+# -p / -- 出 POSIX 格式，固定 3 行
+command:
+  { time -p true; } 2>&1 | wc -l
+  { time -- true; } 2>&1 | wc -l
+
+--- name: T1/078-time-stdout-clean
+# 计时文本不写 stdout
+command:
+  { time true; } 2>/dev/null | wc -c
+
+--- name: T1/079-time-var-named-time
+# time 可作普通变量名（for 变量、赋值）
+command:
+  for time in a b; do echo "[$time]"; done
+  time=1; echo "v=$time"
+
+--- name: T1/080-time-repeated-prefix
+# 重复 time 前缀仍只出一个计时块，选项任一处出现即 POSIX 格式
+command:
+  { time time true; } 2>&1 | wc -l
+  { time -p time true; } 2>&1 | wc -l
+  { time time -p true; } 2>&1 | wc -l

@@ -145,3 +145,96 @@ command:
   echo before; read -r x <<<; echo after
 expect_exit: 2
 skip_golden: true
+--- name: X/032-time-syntax-and
+# time 后接 && 是语法错误（退出码 2）；诊断文案两家不同，只比退出码
+command:
+  time && echo hi
+expect_exit: 2
+skip_golden: true
+
+--- name: X/033-time-syntax-or
+command:
+  time || echo hi
+expect_exit: 2
+skip_golden: true
+
+--- name: X/034-time-syntax-pipe
+command:
+  time | cat
+expect_exit: 2
+skip_golden: true
+
+--- name: X/035-time-syntax-paren
+command:
+  (time)
+expect_exit: 2
+skip_golden: true
+
+--- name: X/036-time-funcdef
+# time 不能作函数名
+command:
+  time() { :; }
+expect_exit: 2
+skip_golden: true
+
+--- name: X/037-time-default-shape
+# 默认计时块形态（文本非确定，只比退出码）
+command:
+  time true
+expect_exit: 0
+skip_golden: true
+
+--- name: X/038-time-posix-shape
+command:
+  time -p true
+expect_exit: 0
+skip_golden: true
+
+--- name: X/039-timeformat-shape
+command:
+  TIMEFORMAT='R=%R U=%U S=%S'; time true
+expect_exit: 0
+skip_golden: true
+
+--- name: X/040-timeformat-empty
+# 空 TIMEFORMAT 完全不输出计时
+command:
+  TIMEFORMAT=''; time true; echo "rc=$?"
+
+--- name: X/041-timeformat-invalid
+# 未知转换符：报诊断、完全不输出计时，管道照跑、退出码不受影响
+command:
+  { TIMEFORMAT='%x'; time true; } 2>/dev/null; echo "rc=$?"
+  { TIMEFORMAT='%x'; time false; } 2>/dev/null; echo "rc=$?"
+
+--- name: X/042-timeformat-invalid-no-timing
+# 未知转换符时连 real 行都不出现
+command:
+  TIMEFORMAT='%x'; { time true; } 2>&1 | grep -c real
+
+--- name: X/043-timeformat-literal
+# TIMEFORMAT 不做变量展开、反斜杠不转义、%% 出 %、末尾 % 当字面
+command:
+  TIMEFORMAT='$NOPE'; { time true; } 2>&1
+  TIMEFORMAT='a\tb'; { time true; } 2>&1
+  TIMEFORMAT='100%%'; { time true; } 2>&1
+  TIMEFORMAT='abc%'; { time true; } 2>&1
+
+--- name: X/044-timeformat-long-minutes
+# %l 长格式按分钟拆分（无小时档），%0lR 不带小数点
+command:
+  TIMEFORMAT='%lR|%0lR'; { time true; } 2>&1 | sed 's/[0-9]//g'
+
+--- name: X/045-time-background
+# 后台 time：走通用后台分支
+command:
+  time echo bg & wait; echo "rc=$?"
+expect_exit: 0
+skip_golden: true
+
+--- name: X/046-time-errexit
+# set -e 下照常打印计时后退出
+command:
+  set -e; time false; echo after
+expect_exit: 1
+skip_golden: true

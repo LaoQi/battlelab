@@ -1,0 +1,7 @@
+{
+ "exit": 0,
+ "files": [],
+ "stderr": "",
+ "stdout": "$NOPE\na\\tb\n100%\nabc%\n",
+ "timeout": false
+}

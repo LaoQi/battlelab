@@ -238,7 +238,7 @@ func TestVbashDescriptionMentionsInterpreter(t *testing.T) {
 
 func TestVbashDescriptionListsUnsupported(t *testing.T) {
 	desc := testVbashTool(t).toolDesc()
-	for _, want := range []string{"case", "[[ ]]", "反引号", "数组", "select", "time", "coproc"} {
+	for _, want := range []string{"case", "[[ ]]", "反引号", "数组", "select", "coproc"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("描述应列出不支持构造 %q，避免模型只能试错: %q", want, desc)
 		}
@@ -249,7 +249,7 @@ func TestVbashDescriptionListsUnsupported(t *testing.T) {
 	if seg == "" {
 		t.Fatalf("描述里找不到「不支持 …，遇到请改用」清单: %q", desc)
 	}
-	for _, stale := range []string{"进程替换", "pipefail", "${V:off:len}", "n++", "**", "<<<"} {
+	for _, stale := range []string{"进程替换", "pipefail", "${V:off:len}", "n++", "**", "<<<", "time"} {
 		if strings.Contains(seg, stale) {
 			t.Errorf("不支持清单误列已支持的构造 %q: %q", stale, seg)
 		}

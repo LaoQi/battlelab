@@ -1,3 +1,38 @@
+## 2026-12-09 feat(vbash): 支持 `time` 关键字（管道级计时）
+
+**起因**：本工作区真实命令里出现过 `time`（计时），此前 `parseCompound` 直接报 `UnsupportedError`，
+每次代价是一次报错加模型重写一个回合。
+
+**改法**：
+
+- 解析：`parsePipeline` 在管道首与 `!` 之后各试一遍 `parseTimePrefixes`（重复 `time` 前缀照收，标志位按位或）；
+  只认未引用的纯字面 `time` 且后面不是 `()`；选项至多一个 `-p`、其后至多一个 `--`（都置 POSIX），其余按命令名；
+  `time` 后接 `;`/换行/`&`/EOF 得到无命令的计时管道，接 `&&`/`||`/`|`/`)` 报语法错误；`time() { …; }` 报语法错误；
+  `reservedWords` 与 `parseCompound` 不再把 `time` 当关键字。
+- 执行：`runPipeline` 拆成计时包装 + `runPipelineBody`（新增空管道分支）；`user`/`sys` 取
+  `getrusage`（self + children）快照差值，Windows 记 0；计时块写传入的 `io.Err`（管道自身重定向之前的 fd 2），退出码透传。
+- 格式：新 `timefmt.go` 移植 bash 的 `mkfmt`/`print_formatted_time`——默认 `\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS`、
+  POSIX `real %2R\nuser %2U\nsys %2S`（`-p`/`--` 覆盖 `TIMEFORMAT`）、`TIMEFORMAT` 的
+  `%[p][l]R|U|S|E` 与 `%P`、`%%`、末尾孤立 `%` 字面、精度单位数且封顶 6、长格式按分钟拆分（无小时档）、
+  空串不输出、未知转换符报诊断且完全不输出计时。
+- 基准：`cases/T1-pipeline.case` 加 T1/064~080、`cases/X-edge.case` 加 X/032~046
+  （可判定的用 `{ time …; } 2>/dev/null` 或 `wc -l`/`grep -c` 抑制非确定文本，形态类标 `skip_golden`），
+  golden 用 `./run.py --record --filter time` 录制。
+- 文档与工具描述：`capability` §3.1/§3.2/§3.3/§6、`shell-tool.md`、`MsgVbashDesc` 同步；
+  `vbash_test.go` 的清单断言把 `time` 钉在「已支持」一侧；`CATALOG.md` 补 T1/X 两处。
+
+**语义依据**：bash 5.3 源码（`execute_cmd.c` 的 `mkfmt`/`print_formatted_time`/`time_command`、
+`parse.y` 的 `timespec` 文法与 `-p`/`--` 词法特判、`lib/sh/timeval.c` 的 `timeval_to_cpu`）加真 bash 5.3 逐条实测——
+包括此前按惯例猜错的三处：长格式没有小时档（`3661s` → `61m1.000s`）、精度只吃一位数字且封顶 6
+（`%10R` 报 `invalid format character`）、末尾 `%3`/`%l` 报 NUL 转换符；另修正了重复 `-p`（第二个当命令）
+与 `time time cmd`（只出一个计时块）。
+
+**已知差异**：`user`/`sys`（含 `%P`）是进程级 rusage 差值，vbash 自身开销计入、Handler 承载的外部命令不计入；
+Windows 上 `user`/`sys` 记 0；重复 `!` 与孤立 `!` 是既有缺口（`time ! ! cmd` 的第二个 `!` 按命令名处理）。均记在 `capability` §3.3。
+
+**验证**：`gofmt -l` 干净；`go build ./... && go vet ./... && go test ./...` 全绿；`make cross` 通过；
+`make vbash-check` 与 `make vbash-self` 全绿（新增 32 条用例全过）。
+
 ## 2026-12-09 feat(vbash): 支持 here-string `<<<`
 
 **起因**：真实语料（本工作区会话抽出的 `run_shell` 命令）里 `<<<` 出现过，都是给交互程序喂 stdin

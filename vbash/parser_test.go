@@ -383,7 +383,7 @@ func TestParseUnsupportedCompounds(t *testing.T) {
 		"case $v in a) echo A;; esac",
 		"[[ -f f ]] && echo y",
 		"select x in a b; do echo $x; done",
-		"time echo hi",
+		"coproc cat",
 	}
 	for _, src := range cases {
 		_, err := Parse(src)

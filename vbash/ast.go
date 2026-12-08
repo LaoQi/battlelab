@@ -51,9 +51,11 @@ type PipeItem struct {
 }
 
 type Pipeline struct {
-	Commands []*Command
-	Bang     bool
-	Pos      Pos
+	Commands  []*Command
+	Bang      bool
+	Timed     bool
+	TimePosix bool
+	Pos       Pos
 }
 
 type GroupKind int
@@ -263,10 +265,17 @@ func (p *Pipeline) String() string {
 		parts = append(parts, c.String())
 	}
 	s := strings.Join(parts, " | ")
-	if p.Bang {
-		return "! " + s
+	prefix := ""
+	if p.Timed {
+		prefix = "time "
+		if p.TimePosix {
+			prefix = "time -p "
+		}
 	}
-	return s
+	if p.Bang {
+		return prefix + "! " + s
+	}
+	return prefix + s
 }
 
 func (c *Command) String() string {

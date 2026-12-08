@@ -511,6 +511,9 @@ func (p *parser) parseAndOr(ctx parseCtx) (*ListItem, error) {
 
 func (p *parser) parsePipeline(ctx parseCtx) (*Pipeline, error) {
 	pl := &Pipeline{Pos: p.pos()}
+	if err := p.parseTimePrefixes(pl); err != nil {
+		return nil, err
+	}
 	tok, err := p.peek(0)
 	if err != nil {
 		return nil, err
@@ -520,6 +523,18 @@ func (p *parser) parsePipeline(ctx parseCtx) (*Pipeline, error) {
 			return nil, err
 		}
 		pl.Bang = true
+		if err := p.parseTimePrefixes(pl); err != nil {
+			return nil, err
+		}
+	}
+	if pl.Timed {
+		tok, err := p.peek(0)
+		if err != nil {
+			return nil, err
+		}
+		if tok.Kind == TokEOF || tok.Kind == TokNewline || isOp(tok, OpSemi, OpAmp) {
+			return pl, nil
+		}
 	}
 	for {
 		cmd, err := p.parseCommand(ctx)
@@ -545,6 +560,64 @@ func (p *parser) parsePipeline(ctx parseCtx) (*Pipeline, error) {
 			return nil, p.unexpected(after)
 		}
 	}
+}
+
+func (p *parser) parseTimePrefixes(pl *Pipeline) error {
+	for {
+		ok, err := p.parseTimePrefix(pl)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+	}
+}
+
+func (p *parser) parseTimePrefix(pl *Pipeline) (bool, error) {
+	tok, err := p.peek(0)
+	if err != nil {
+		return false, err
+	}
+	text, ok := plainText(tok)
+	if !ok || text != "time" {
+		return false, nil
+	}
+	open, err := p.peek(1)
+	if err != nil {
+		return false, err
+	}
+	closing, err := p.peek(2)
+	if err != nil {
+		return false, err
+	}
+	if isOp(open, OpLParen) && isOp(closing, OpRParen) {
+		return false, nil
+	}
+	if _, err := p.next(); err != nil {
+		return false, err
+	}
+	pl.Timed = true
+	opt, err := p.peek(0)
+	if err != nil {
+		return true, err
+	}
+	if text, ok := plainText(opt); ok && text == "-p" {
+		if _, err := p.next(); err != nil {
+			return true, err
+		}
+		pl.TimePosix = true
+		if opt, err = p.peek(0); err != nil {
+			return true, err
+		}
+	}
+	if text, ok := plainText(opt); ok && text == "--" {
+		if _, err := p.next(); err != nil {
+			return true, err
+		}
+		pl.TimePosix = true
+	}
+	return true, nil
 }
 
 func (p *parser) parseCommand(ctx parseCtx) (*Command, error) {
@@ -680,8 +753,6 @@ func (p *parser) parseCompound(name string) (*Compound, bool, error) {
 		return nil, true, unsupported("function 关键字定义函数", "改用 name() { ...; } 形式", p.pos())
 	case "coproc":
 		return nil, true, unsupported("coproc 协程", "不支持", p.pos())
-	case "time":
-		return nil, true, unsupported("time 关键字", "不支持", p.pos())
 	}
 	if _, ok := plainText(Token{Kind: TokWord, Text: name}); ok {
 		if reservedWords[name] {
@@ -840,6 +911,9 @@ func (p *parser) tryFuncDef(cmd *Command) (bool, error) {
 	if !isOp(open, OpLParen) || !isOp(closing, OpRParen) {
 		return false, nil
 	}
+	if name == "time" {
+		return false, &SyntaxError{Msg: "未预期的记号 " + name, Token: name, Line: name, Pos: head.Pos}
+	}
 	for i := 0; i < 3; i++ {
 		if _, err := p.next(); err != nil {
 			return false, err
@@ -874,7 +948,7 @@ var reservedWords = map[string]bool{
 	"if": true, "then": true, "elif": true, "else": true, "fi": true,
 	"for": true, "while": true, "until": true, "do": true, "done": true,
 	"case": true, "esac": true, "select": true, "function": true,
-	"coproc": true, "time": true, "in": true, "}": true,
+	"coproc": true, "in": true, "}": true,
 }
 
 func validFuncName(name string) bool {
