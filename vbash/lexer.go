@@ -219,7 +219,7 @@ func matchOp(s []rune) (OpKind, int) {
 		switch {
 		case at(1, '<'):
 			if at(2, '<') {
-				return OpNone, 0
+				return OpDLessLess, 3
 			}
 			if at(2, '-') {
 				return OpDLessDash, 3
@@ -266,7 +266,6 @@ var unsupportedOps = []opPrefix{
 	{";;&", "';;&' 分支结束符", "改用 ';;'"},
 	{";&", "';' '&' 分支结束符", "改用 ';;'"},
 	{"|&", "管道符号 '|&'（合并 stderr）", "改用 2>&1 |"},
-	{"<<<", "here-string '<<<'", "改用 << heredoc"},
 	{"((", "算术命令 '((...))'", "改用 $((...)) 展开"},
 }
 

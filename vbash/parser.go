@@ -743,7 +743,7 @@ func plainDigits(tok Token) (int, bool) {
 
 func isRedirectOp(op OpKind) bool {
 	switch op {
-	case OpLess, OpGreat, OpDGreat, OpDLess, OpDLessDash, OpGreatAmp, OpLessAmp,
+	case OpLess, OpGreat, OpDGreat, OpDLess, OpDLessDash, OpDLessLess, OpGreatAmp, OpLessAmp,
 		OpClobber, OpAndGreat, OpAndDGreat, OpLessGreat:
 		return true
 	}

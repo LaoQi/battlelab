@@ -66,13 +66,21 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 	fd := redir.Fd
 	if fd == DefaultFd {
 		switch redir.Op {
-		case OpLess, OpLessGreat, OpDLess, OpDLessDash, OpLessAmp:
+		case OpLess, OpLessGreat, OpDLess, OpDLessDash, OpDLessLess, OpLessAmp:
 			fd = 0
 		case OpAndGreat, OpAndDGreat:
 			fd = -2
 		default:
 			fd = 1
 		}
+	}
+	if redir.Op == OpDLessLess {
+		body, err := r.expn.expandToString(redir.Target)
+		if err != nil {
+			return err
+		}
+		io.withReader(fd, stringReader(body+"\n"))
+		return nil
 	}
 	target := ""
 	if redir.Heredoc != nil {

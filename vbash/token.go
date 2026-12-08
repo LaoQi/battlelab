@@ -35,6 +35,7 @@ const (
 	OpDGreat
 	OpDLess
 	OpDLessDash
+	OpDLessLess
 	OpGreatAmp
 	OpLessAmp
 	OpClobber
@@ -47,7 +48,7 @@ const (
 
 var opNames = map[OpKind]string{
 	OpSemi: "';'", OpDSemi: "';;'", OpAnd: "'&&'", OpOr: "'||'", OpPipe: "'|'", OpAmp: "'&'",
-	OpLess: "'<'", OpGreat: "'>'", OpDGreat: "'>>'", OpDLess: "'<<'", OpDLessDash: "'<<-'",
+	OpLess: "'<'", OpGreat: "'>'", OpDGreat: "'>>'", OpDLess: "'<<'", OpDLessDash: "'<<-'", OpDLessLess: "'<<<'",
 	OpGreatAmp: "'>&'", OpLessAmp: "'<&'", OpClobber: "'>|'", OpAndGreat: "'&>'",
 	OpAndDGreat: "'&>>'", OpLessGreat: "'<>'", OpLParen: "'('", OpRParen: "')'",
 }

@@ -1,0 +1,7 @@
+{
+ "exit": 0,
+ "files": [],
+ "stderr": "",
+ "stdout": "a  b\n*.txt\n{a,b}\n",
+ "timeout": false
+}

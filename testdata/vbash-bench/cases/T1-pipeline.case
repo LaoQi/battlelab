@@ -283,3 +283,48 @@ command:
 # 作业被 wait 消费后 $! 仍保留最后后台 pid
 command:
   sh -c 'exit 0' & p=$!; wait $p; [ "$p" = "$!" ] && echo same
+--- name: T1/057-herestring-basic
+# here-string：词展开后喂给命令 stdin，末尾补一个换行
+command:
+  read -r x <<< hi; printf '[%s]\n' "$x"
+
+--- name: T1/058-herestring-appends-newline
+# 无条件追加一个换行：词已以换行结尾时也再补一个，空词补成一行
+command:
+  n=0; while IFS= read -r l; do n=$((n+1)); done <<< $'a\nb'; echo n=$n
+  n=0; while IFS= read -r l; do n=$((n+1)); done <<< $'a\n'; echo n=$n
+  n=0; while IFS= read -r l; do n=$((n+1)); done <<< ''; echo n=$n
+
+--- name: T1/059-herestring-no-split-no-glob
+# 词展开后不分词、不 glob、不做 brace 展开（目录里有 aa.txt，*.txt 仍须原样）
+command:
+  v='a  b'; cat <<< $v
+  cat <<< *.txt
+  cat <<< {a,b}
+files: {"aa.txt": "x\n"}
+
+--- name: T1/060-herestring-fd-prefix-last-wins
+# fd 前缀生效；同一条命令上多个 here-string 取最后一个
+command:
+  read -r -u 3 x 3<<< hi; printf '[%s]\n' "$x"
+  read -r y <<< a <<< b; printf '[%s]\n' "$y"
+
+--- name: T1/061-herestring-external-and-compound
+# 外部程序与复合命令都能接 here-string
+command:
+  cat <<< hi
+  while read -r l; do printf 'L:%s\n' "$l"; done <<< $'x\ny'
+
+--- name: T1/062-herestring-overrides-pipe-stdin
+# here-string 覆盖管道传来的 stdin
+command:
+  echo pre | { read -r x <<< hi; printf '[%s]\n' "$x"; }
+
+--- name: T1/063-herestring-expansions
+# 词里可用 $(( ))、${}、$()，未引用反斜杠去一层、单引号内保字面
+command:
+  read -r a <<< $((1+2)); printf '[%s]\n' "$a"
+  read -r b <<< ${NOPE:-dflt}; printf '[%s]\n' "$b"
+  read -r c <<< $(echo hi); printf '[%s]\n' "$c"
+  read -r d <<< a\b; printf '[%s]\n' "$d"
+  read -r e <<< 'a\b'; printf '[%s]\n' "$e"

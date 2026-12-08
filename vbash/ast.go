@@ -195,7 +195,7 @@ func (w Word) Digits() (int, bool) {
 const DefaultFd = -1
 
 func redirectsToStdin(op OpKind) bool {
-	return op == OpLess || op == OpLessGreat || op == OpDLess || op == OpDLessDash || op == OpLessAmp
+	return op == OpLess || op == OpLessGreat || op == OpDLess || op == OpDLessDash || op == OpDLessLess || op == OpLessAmp
 }
 
 func (c *Command) noPrefix() bool {

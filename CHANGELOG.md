@@ -1,3 +1,26 @@
+## 2026-12-09 feat(vbash): 支持 here-string `<<<`
+
+**起因**：真实语料（本工作区会话抽出的 `run_shell` 命令）里 `<<<` 出现过，都是给交互程序喂 stdin
+（`tanya -p <<< '/exit'`、`<<< $'/load …\nexit\n'`）。此前词法层直接报 `UnsupportedError`，
+每次代价是一次报错加模型重写一个回合。
+
+**改法**：
+
+- 词法：`matchOp` 认 `<<<`（`OpDLessLess`），从 `unsupportedOps` 前缀表移除。
+- 解析：`isRedirectOp` 与 `redirectsToStdin` 纳入该 op；缺目标词沿用既有「重定向缺少目标」语法错误（退出码 2）。
+- 执行：`applyRedirect` 用 `expandToString`（含波浪号与 `set -u`，不分词不 glob）展开目标词，
+  **无条件追加一个换行**后装到该 fd 作输入。
+- 基准：`cases/T1-pipeline.case` 加 T1/057~063、`cases/X-edge.case` 加 X/031（缺词只比退出码），
+  golden 用 `./run.py --record --filter herestring` 录制。
+- 文档与工具描述：`capability` §3.1/§3.2、`plan` §3.4、`shell-tool.md`、`MsgVbashDesc` 同步；
+  `vbash_test.go` 的清单断言把 `<<<` 钉在「已支持」一侧；`CATALOG.md` 表头不再写用例条数。
+
+**语义依据**：真 bash 5.3 逐条实测——展开口径同赋值（不分词、不 glob、不 brace）、无条件补一个换行
+（空词与已以换行结尾的词也补）、`n<<<` 前缀生效、同一命令多个重定向后者胜、覆盖管道 stdin。
+
+**验证**：`gofmt -l` 干净；`go build ./... && go vet ./... && go test ./...` 全绿；`make cross` 通过；
+`make vbash-check` 与 `make vbash-self` 全绿（新增 8 条用例全过）。
+
 ## 2026-12-09 docs(vbash): 修过期口径，基准数字不再写死
 
 - 过期能力口径：`capability` §7 去掉已支持的 `pipefail`/`nounset`；`vbash.md` 头部不再写「尚未实施」、

@@ -139,3 +139,9 @@ command:
 --- name: X/030-tab-separator
 command:
   printf 'a\tb\n' | cut -f2
+--- name: X/031-herestring-missing-word
+# <<< 缺目标词：真 bash 报语法错误、退出码 2。诊断文案两家不同，这里只比退出码。
+command:
+  echo before; read -r x <<<; echo after
+expect_exit: 2
+skip_golden: true
