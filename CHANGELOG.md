@@ -1,3 +1,28 @@
+## 2026-12-09 docs(vbash): 修过期口径，基准数字不再写死
+
+- 过期能力口径：`capability` §7 去掉已支持的 `pipefail`/`nounset`；`vbash.md` 头部不再写「尚未实施」、
+  §10 补上 `wait`/`$!`/真异步 `&` 已实现；`plan` §3.3 标注 P2 现状、§3.4 的「`set -o` 系列报错」改为
+  已支持 `pipefail`/`noclobber`/`-e`/`-u`。
+- 基准条数、代码行数、内建个数这类随改动漂移的数字全部从文档删除，改为指向 `make vbash-self` /
+  `cases/*.case` / `run.py` 实跑；`vbash-impl.md` 的历史验收记录保持原样。
+
+## 2026-12-09 fix(tools/shell): vbash 工具描述不再误列已支持的构造
+
+**起因**：`MsgVbashDesc` 与 `docs/shell-tool.md` 的「不支持」清单是 2026-11 中旬写的，之后进程替换、
+`${V:off:len}`、算术 `n++`/`**`、`set -o pipefail` 陆续实现，清单没跟着改。模型据此无谓回避这些构造，
+`vbash_test.go` 还断言描述必须含「进程替换」，把过期口径钉住了。
+
+**改法**：
+
+- `MsgVbashDesc`：去掉「进程替换」，清单外补一句平台限制——进程替换在没有命名管道的平台（Windows）不可用。
+- `docs/shell-tool.md`：清单改为与描述一致，并写明以 `docs/vbash-capability.md` §3.2 为准、两处同批更新。
+- `vbash_test.go`：`TestVbashDescriptionListsUnsupported` 改为断言仍不支持的构造在清单内、已支持的构造
+  （进程替换/`pipefail`/`${V:off:len}`/`n++`/`**`）不在清单内。
+
+**验证**：逐项用 `vbash.RunScript` 实测现状（进程替换、`${V:off:len}`、`n++`、`**`、`pipefail` 均正常；
+`$RANDOM` 仍为空，case/`[[ ]]`/反引号/`<<<`/`(( ))`/数组/select/time/coproc 仍报错）。
+`gofmt -l` 干净，`go build ./... && go vet ./... && go test ./...` 全绿。
+
 ## 2026-12-08 fix(tools/shell): `stdinTTY` 的 job 不再起 stdin 泵
 
 **起因**：`pumpStdin` 对**每个** job 无条件启动，与 `stdinTTY` 无关；而 `stdinTTY` 的命令 stdin 已经

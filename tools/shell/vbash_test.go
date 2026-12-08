@@ -238,11 +238,33 @@ func TestVbashDescriptionMentionsInterpreter(t *testing.T) {
 
 func TestVbashDescriptionListsUnsupported(t *testing.T) {
 	desc := testVbashTool(t).toolDesc()
-	for _, want := range []string{"case", "[[ ]]", "反引号", "<<<", "数组", "进程替换"} {
+	for _, want := range []string{"case", "[[ ]]", "反引号", "<<<", "数组", "select", "time", "coproc"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("描述应列出不支持构造 %q，避免模型只能试错: %q", want, desc)
 		}
 	}
+	// 清单只列真正报错的构造：把已支持的写进去会让模型无谓回避（进程替换、
+	// ${V:off:len}、算术 n++/**、set -o pipefail 都曾被误列）。
+	seg := vbashUnsupportedSegment(desc)
+	if seg == "" {
+		t.Fatalf("描述里找不到「不支持 …，遇到请改用」清单: %q", desc)
+	}
+	for _, stale := range []string{"进程替换", "pipefail", "${V:off:len}", "n++", "**"} {
+		if strings.Contains(seg, stale) {
+			t.Errorf("不支持清单误列已支持的构造 %q: %q", stale, seg)
+		}
+	}
+}
+
+// vbashUnsupportedSegment 取出描述里「不支持 」到「，遇到请改用」之间的清单文本，
+// 清单外的平台限制说明（如 Windows 上的进程替换）不参与误列判定。
+func vbashUnsupportedSegment(desc string) string {
+	i := strings.Index(desc, "不支持 ")
+	j := strings.Index(desc, "，遇到请改用")
+	if i < 0 || j < i {
+		return ""
+	}
+	return desc[i:j]
 }
 
 func TestVbashFenceWiring(t *testing.T) {

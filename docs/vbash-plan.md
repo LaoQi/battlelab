@@ -2,7 +2,7 @@
 
 > 归属（2026-11-04）：本文是 `docs/vbash.md`（语料分析）与 `docs/vbash-bench.md`（回归基准）
 > 的决策落地。**语料分析回答「真实命令长什么样」，本文回答「我们虚拟到哪一层」。**
-> 状态：**S1–S8 已实施**（2026-11-04）：`vbash` 解释器达标 268/268，已接入 `tools/shell`。
+> 状态：**S1–S8 已实施**（2026-11-04）：`vbash` 解释器基准全绿（`make vbash-self`），已接入 `tools/shell`。
 > 开关（2026-11-09 改口径）：**就是 `shell` 配置项的取值**——写 `vbash` 即启用，没有独立的布尔开关（D10 作废）。
 > **一阶段之外另有实施目标（2026-11-27 定，同日完成）**：进程替换 `<()`/`>()`，见 §3.5。它不属于
 > 一阶段的「bash 子集达标」范围，而是为了让 `run_shell` 覆盖真实语料里已有的用法——**不要**再按
@@ -109,6 +109,9 @@
 `while`/`until`（0.2%）、函数定义与 `local`（0.2%）、`case ... esac`（0.1%）、
 字符串操作 `${V^}` `${V,}`、`shift`、`getopts`、`umask`/`ulimit`。
 
+**现状（2026-12-09）**：除 `case`、`getopts`、`umask`/`ulimit` 外均已实现；后两者按普通命令处理
+（`command not found`，退出码 127）。现行能力以 `docs/vbash-capability.md` 为准。
+
 ### 3.4 明确不做（语料 0 次，遇到即 `ErrUnsupported`）
 
 | 构造 | 处理 |
@@ -119,7 +122,7 @@
 | `<<<` here-string | 报错并提示改用 `<<` |
 | `((...))` 作语句 | 报错（`$(( ))` 支持） |
 | `;;&`、`;&`、`select`、`coproc` | 报错 |
-| 数组/关联数组、`set -o` 系列、`shopt` | 报错 |
+| 数组/关联数组、`shopt` | 报错（`set -o pipefail`/`noclobber` 与 `set -e`/`-u` 已支持，见 `capability` §3.1） |
 | 作业控制 `jobs`/`fg`/`bg` | `&` 为**真异步**、`wait`/`$!` 可用；**作业控制一律不做**（`jobs` 127、`kill %N` 报错、`fg`/`bg`/`disown` 无）；进程围栏见 `capability` §4.1 |
 | PowerShell / cmd 语法 | 不解析、不翻译 |
 
@@ -299,12 +302,12 @@ run_shell(command)
 | **S5** | 展开：变量、`${...}`、`$(...)`、`~`、glob、`$(( ))` | `T2≥95` | 大 |
 | **S6** ✅ | 跨平台归一：路径、编码、`/dev/null`、信号退出码 | `X=100` | 中 |
 | **S7** | 控制流：`for`/`if`/`( )`/`{ ; }`/`exit`/`set -e` | `T3c` 从 0 提到 ≥80% | 大 |
-| **S8** ✅ | 接入 `tools/shell`：`Config.Override: "vbash"`（开关即 shell 取值）+ `Config.Environ`，进程内执行 | 全量 193 条 + 现有 Go 测试全绿 | 小 |
+| **S8** ✅ | 接入 `tools/shell`：`Config.Override: "vbash"`（开关即 shell 取值）+ `Config.Environ`，进程内执行 | 基准全绿 + 现有 Go 测试全绿 | 小 |
 
 **一阶段完成状态**：S1–S8 全部完成（偏差见 `docs/vbash-impl.md` 各节）。
 **一阶段之外**：进程替换 `<()`/`>()` 是单独的实施目标（§3.5），2026-11-27 已按 FIFO 路线落地
 （POSIX 支持、Windows 展开期报错），不在 S1–S8 的基准档位内。
-**验证状态**：Linux 侧由 `make vbash-check`（268/268）守护；darwin/windows 仅由 `make cross`
+**验证状态**：Linux 侧由 `make vbash-check` / `make vbash-self`（均应全绿）守护；darwin/windows 仅由 `make cross`
 保证编译与 vet 通过，**未在真机跑过基准**——跨平台一致性目前是**实现完成、待验证**，
 不应当被引用为已证实结论。
 原始完成定义：S1–S6 完成，`T0=100, T1=100, T2≥95, T3h≥90, C=100, X=100`，

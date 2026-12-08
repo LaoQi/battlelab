@@ -11,7 +11,7 @@
 
 > **验证状态（2026-11-05）**：三平台分片（`vbash/platform_{linux,darwin,windows}.go`）已实现，
 > Windows 侧含盘符归一、`;` 分隔 `PATH`、`PATHEXT` 查找、大小写不敏感匹配与退出码映射。
-> 但**只在 Linux 上跑过基准**（290/290）；darwin/windows 目前仅由 `make cross` 保证编译与 vet 通过。
+> 但**只在 Linux 上跑过基准**（`make vbash-self` 全绿）；darwin/windows 目前仅由 `make cross` 保证编译与 vet 通过。
 > 跨平台一致性属「实现完成、待验证」，不要当作已验证结论引用。
 
 一阶段只虚拟解释器本身，**外部程序一律透传**（`cat`/`grep`/`sed`/`git`/`go`… 跑的是用户系统上那个），
@@ -67,7 +67,7 @@ tool, err := shell.New(shell.Config{
 | **分词与 glob** | 未引用展开按 IFS 切分、双引号不切、`"$@"` 逐元素保形、空引号参数保留（`f ""` 传 1 个空串）、glob `* ? [...]`（无匹配保字面、不匹配隐藏文件） |
 | **`~` 展开** | `~` → `$HOME`、`~/x` |
 | **大括号展开** | `{a,b}`（可嵌套、可与前后缀拼接、可连写做笛卡尔积）、`{1..3}`/`{3..1}`/`{01..03}`/`{1..10..3}`、`{a..e..2}`、字母与负数范围；引号内与 `\{` 转义不展开 |
-| **内建命令** | `: true false echo printf cd pwd export unset set shift exit return read wait local break continue test [ kill command`（共 23 个，含 `[`） |
+| **内建命令** | `: true false echo printf cd pwd export unset set shift exit return read wait local break continue test [ kill command` |
 | **`exec`** | `exec >f 2>&1`（无命令，**重定向持久生效**到脚本结束）、`exec <cmd> [args]`（执行该命令后不再继续，退出码取该命令）、裸 `exec` 无副作用；`-c`/`-l`/`-a name` 前缀被接受但语义简化 |
 | **`test`/`[`** | 一元 `-z -n -e -a -f -d -s -r -w -x -L -h`、二元 `= == != < > -eq -ne -lt -le -gt -ge`、`!` 取反；整数比较接受前导 `+`/`-`，**按十进制**解释（`010`=10，`0x10` 报错），非数值诊断 `[: abc: integer expected`；`-r`/`-w`/`-x` 与 bash 同口径，按**当前身份**问内核（access 语义，见 §3.5） |
 | **`printf`** | `%s %c %b %q %d %i %u %o %x %X %f %F %e %E %g %G`、宽度/左对齐/零填充/`+`/` `(空格)/`#`、精度（字符串截断、整数补零、浮点小数位）、格式复用、`-v var`（写变量而非输出，坏标识符按 bash 报 `not a valid identifier`）、`\n \t \r \\ \" \a \b \f \v \e \0NNN \xHH`；无效数字按 bash 打诊断并置退出码 1 |
@@ -314,15 +314,15 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 
 | 层 | 内容 | 结果 | 门槛 |
 |---|---|---|---|
-| T0 | 单命令 + 参数（20 条） | 20/20 = 100% | 100% |
-| T1 | 管道/串联/重定向/退出码/`cd`（56 条） | 56/56 = 100% | 100% |
-| T2 | 变量/命令替换/参数展开/分词/大括号/printf/赋值前缀/nounset（65 条） | 65/65 = 100% | 95% |
-| T3h | heredoc（30 条） | 30/30 = 100% | 90% |
-| T3c | 控制流/函数/分组（59 条） | 59/59 = 100% | 0%（S7 后 100%） |
-| C | 真实语料高频形态（30 条） | 30/30 = 100% | 100% |
-| X | 边界鲁棒性（30 条） | 30/30 = 100% | 100% |
-| **合计** | | **290/290 = 100%** | |
+| T0 | 单命令 + 参数 | 全绿 | 100% |
+| T1 | 管道/串联/重定向/退出码/`cd` | 全绿 | 100% |
+| T2 | 变量/命令替换/参数展开/分词/大括号/printf/赋值前缀/nounset | 全绿 | 95% |
+| T3h | heredoc | 全绿 | 90% |
+| T3c | 控制流/函数/分组 | 全绿 | 门槛见 `Makefile` 的 `--min-rates` |
+| C | 真实语料高频形态 | 全绿 | 100% |
+| X | 边界鲁棒性 | 全绿 | 100% |
 
+用例数随 `cases/*.case` 增减，本表只记「门槛 + 是否达标」，不记条数；跑 `make vbash-self` 看当前成绩。
 用例取自真实会话语料、golden 由真 bash 录制（`docs/vbash-bench.md`）。
 
 ### 5.1 解析性能
@@ -374,7 +374,7 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 | `parser.go` `parser_control.go` `ast.go` | 递归下降：list / and-or / pipeline / command / 复合命令 / 重定向挂载 |
 | `env.go` `expand.go` `arith.go` `glob.go` `match.go` | 变量表与环境克隆、参数展开、算术求值、glob |
 | `runner.go` `runner_control.go` `runner_group.go` `exec.go` `redirect.go` | 执行：列表/管道/复合命令/函数/分组/重定向/外部透传 |
-| `builtin.go` `test.go` `strconv.go` `exec_builtin.go` | 21 个内建、`test` 运算、数字格式化、`exec` 持久重定向 |
+| `builtin.go` `test.go` `strconv.go` `exec_builtin.go` | 内建命令、`test` 运算、数字格式化、`exec` 持久重定向 |
 | `errexit.go` | `set -e` 判定 |
 | `diag.go` `errors.go` | bash 对齐的诊断文案、`UnsupportedError`/`SyntaxError`/`RuntimeError`/`ExitRequest` |
 | `brace.go` | 大括号展开：字符级摊平后找括号对，嵌套/序列/步长/前导零 |
@@ -386,7 +386,7 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 `Stdout`/`Stderr`/`Stdin`/`ShellName` 全部注入，另可注入 `Handler`（接管外部命令）与
 `ConfigureCmd`/`CancelCmd`（进程组与树杀策略）。
 
-配套文件（`vbash/` 约 7.5k 行）：`parser_control.go` 复合命令语法、`runner_control.go` 复合命令执行、
+配套文件：`parser_control.go` 复合命令语法、`runner_control.go` 复合命令执行、
 `runner_group.go` 子 shell/分组/函数、`heredoc_warn.go` 未闭合告警、`fuzz_test.go` 随机片段不 panic、
 `corpus_test.go` 全量语料回归、`testdata/cmd/vbashrun` 基准适配器。
 
@@ -397,5 +397,4 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 - **需要跨平台一致的脚本片段**：语法层三平台统一（外部程序本身的行为差异仍在）。
 - **需要确定性诊断的场景**：错误文案与退出码对齐 bash，不支持的构造立即报错并带位置。
 
-**暂时不要依赖**：数组、`case`、`[[ ]]`、作业控制（`jobs`/`fg`/`bg`/`kill %N`）、`pipefail`/`nounset`、
-函数内改写全局变量。这些要么报错（好排查），要么行为与 bash 不同（§3.3，需避开）。
+**暂时不要依赖**：数组、`case`、`[[ ]]`、作业控制（`jobs`/`fg`/`bg`/`kill %N`）、函数内改写全局变量。这些要么报错（好排查），要么行为与 bash 不同（§3.3，需避开）。
