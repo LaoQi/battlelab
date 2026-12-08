@@ -131,7 +131,7 @@ func TestParseErrorsRunNothing(t *testing.T) {
 		`echo before; echo $((1+)); echo after`,
 		`echo before; echo ${x@Q}; echo after`,
 		`echo before; echo ${}; echo after`,
-		"echo before; cat <<EOF\n" + "`date`" + "\nEOF\necho after",
+		"echo before; echo `echo ${x@Q}`; echo after",
 		`echo before; cat <<EOF
 $(echo ${x@Q})
 EOF

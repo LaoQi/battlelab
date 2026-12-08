@@ -1,0 +1,7 @@
+{
+ "exit": 0,
+ "files": [],
+ "stderr": "",
+ "stdout": "atb\na\\b\na\"b\n",
+ "timeout": false
+}

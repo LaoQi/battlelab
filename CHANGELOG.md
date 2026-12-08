@@ -1,3 +1,38 @@
+## 2026-12-09 feat(vbash): 支持反引号命令替换
+
+**起因**：bash 语法完整性——反引号是 shell 的基本构造，此前词法层一律 `UnsupportedError`
+（退出码 2、整份零执行）。语料 0 次命中，按语法完整性补齐。
+
+**改法**：
+
+- 词法：新 `readBacktick` / `copyBacktickBody` / `deBackslash`——结束符是**第一个未转义反引号**
+  （读体时 `\` 跳过下一字符，不识别引号与嵌套，嵌套要写 `` \` ``）；体内先做**一层**去转义
+  （`\$`、`` \` ``、`\\` 去掉反斜杠，单遍、删除后不重查），结果当**完整脚本**交 `parseAt`；
+  段复用 `SegCmdSub`（`Text` 存原文、`Inner` 存去转义体，`` `< file` `` 复用 `FileSub`）。
+- 感知：`readWord` / `readDoubleQuoted` / `lexHeredocSegments` 接入；`readCmdSub` / `readProcSubWord` /
+  `readBraced` / `readArith` / `splitSubstringArg` 与算术 `skipDelimited` · `skipArithSub` · `parsePrimary`
+  （新增反引号操作数）加反引号感知——体内 `)`/`}`/引号不影响外层；单引号内字面、双引号内展开。
+- 顺带补齐：`readBraced` 加引号感知，`${x:-"a}b"}` / `${x:-'a}b'}` 的 `}` 不再提前结束 `${}`（此前报错）。
+- 测试：新 `vbash/backtick_test.go`（`deBackslash` 表驱动 + 段形态 + 语义 36 条 + 未闭合）；
+  `lexer_test.go` 的反引号断言从未闭合 `UnsupportedError` 改为 `SyntaxError`；`parse_invariant_test.go`
+  换成反引号体内坏替换；fuzz 原子补 `` ` `` / `` `echo x` `` / `` \` ``。
+- 基准：`T2/066~088`（23 条）+ `X/047~049` / `X/051`（4 条，`skip_golden` + `expect_exit`），
+  `X/027` 去掉 `optional` 转正；golden 用 `./run.py --record --filter backtick` 对真 bash 录制。
+- 文档与工具描述：`capability` §3.1/§3.2/§3.3/§3.3.2、`vbash-plan.md` §3.4/§7、`shell-tool.md`、
+  `MsgVbashDesc`、`vbash_test.go` 清单断言（反引号从「不支持」移到「误列」一侧）、`CATALOG.md`。
+
+**语义依据**：真 bash 5.3 逐条实测（vbash↔bash 差分 31 条全一致）——含两处与既有假设不同、需修正的口径：
+算术内反引号**会**展开（`` $((`echo 1`+1)) `` → 2）；去转义单遍且删除后不重查（`` `echo \\$HOME` `` → 字面 `$HOME`），
+剩余反斜杠按未引用/双引号规则处理（`` `echo a\tb` `` → `atb`、`` `echo "a\\b"` `` → `a\b`）；
+体内注释、glob、`~`、管道、heredoc 均生效。未闭合反引号 bash 同样是解析期报错、退出码 2、前面的命令不执行。
+
+**已知差异**：反引号体内的语法错误与坏替换在 vbash 是解析期（退出码 2、零输出），bash 是运行期；
+未闭合构造的诊断文案与 bash 不同（与既有 `$(`/`${`/`<(` 同一形态）。均记在 `capability` §3.3/§3.3.2。
+算术内引号（`$(( "1" + 1 ))`）仍是既有缺口，不在本次范围。
+
+**验证**：`gofmt -l` 干净；`go build ./... && go vet ./... && go test ./...` 全绿；`make cross` 通过；
+`make vbash-check` 与 `make vbash-self` 均 362/362（新增 28 条）。
+
 ## 2026-12-09 feat(vbash): 支持 `time` 关键字（管道级计时）
 
 **起因**：本工作区真实命令里出现过 `time`（计时），此前 `parseCompound` 直接报 `UnsupportedError`，

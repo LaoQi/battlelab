@@ -1,0 +1,7 @@
+{
+ "exit": 1,
+ "files": [],
+ "stderr": "/bin/bash: line 1: )+1: arithmetic syntax error: operand expected (error token is \")+1\")\n",
+ "stdout": "",
+ "timeout": false
+}

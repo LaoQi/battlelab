@@ -1,0 +1,7 @@
+{
+ "exit": 0,
+ "files": [],
+ "stderr": "",
+ "stdout": "`echo hi`\na`b\n",
+ "timeout": false
+}

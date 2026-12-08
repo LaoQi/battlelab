@@ -141,22 +141,21 @@ func TestUnterminatedQuotes(t *testing.T) {
 	}
 }
 
-func TestBacktickUnsupported(t *testing.T) {
-	l := newLexer("echo `echo hi`")
-	var err error
-	for {
-		var tok Token
-		tok, err = l.Next()
-		if err != nil || tok.Kind == TokEOF {
-			break
+func TestBacktickUnterminatedLex(t *testing.T) {
+	for _, src := range []string{"echo `echo hi", "echo `echo \\`"} {
+		l := newLexer(src)
+		var err error
+		for {
+			var tok Token
+			tok, err = l.Next()
+			if err != nil || tok.Kind == TokEOF {
+				break
+			}
 		}
-	}
-	var ue *UnsupportedError
-	if !errors.As(err, &ue) {
-		t.Fatalf("反引号应报 UnsupportedError，得到 %v", err)
-	}
-	if ue.Construct != "反引号命令替换" {
-		t.Errorf("错误信息构造名不符: %q", ue.Construct)
+		var se *SyntaxError
+		if !errors.As(err, &se) {
+			t.Fatalf("%q 应报 SyntaxError，得到 %v", src, err)
+		}
 	}
 }
 

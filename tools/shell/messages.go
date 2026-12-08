@@ -24,7 +24,7 @@ const (
 	MsgNoOutput            = "(无输出，退出码 0)"
 	MsgTruncMiddle         = "[%s 中间截断 %d 字节]"
 	MsgTruncTail           = "[%s 截断 %d 字节]"
-	MsgVbashDesc           = "命令由内置 bash 解释器执行（实验特性，不支持的构造直接报错、不回落系统 shell）：不支持 case/[[ ]]/反引号/(( ))/数组/函数内改全局变量/select/coproc，遇到请改用 if/elif、[ ]、$( )、$(( ))。进程替换 <( ) >( ) 在没有命名管道的平台（Windows）不可用。"
+	MsgVbashDesc           = "命令由内置 bash 解释器执行（实验特性，不支持的构造直接报错、不回落系统 shell）：不支持 case/[[ ]]/(( ))/数组/函数内改全局变量/select/coproc，遇到请改用 if/elif、[ ]、$( )、$(( ))。进程替换 <( ) >( ) 在没有命名管道的平台（Windows）不可用。"
 	MsgVbashEnvironFmt     = "shell 配置为 vbash（内置 bash 解释器）时须同时注入 Environ，否则外部命令拿不到环境变量"
 	MsgEnvTimeoutFmt       = "TIMEOUT: 默认 %ds（interactive 时 %ds），上限 %ds"
 	MsgEnvOutputFmt        = "OUTPUT: stdout/stderr 头尾各 %dKB，中间截断"

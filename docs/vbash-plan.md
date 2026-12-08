@@ -118,14 +118,13 @@
 |---|---|
 | `[[ ]]`、`=~` | 报错并提示改用 `[ ]` |
 | `eval`、`trap` | 按普通命令处理 → `command not found`（退出码 127），与 `capability` §3.2 口径一致 |
-| 反引号 `` `...` `` | 报错并提示改用 `$(...)` |
 | `((...))` 作语句 | 报错（`$(( ))` 支持） |
 | `;;&`、`;&`、`select`、`coproc` | 报错 |
 | 数组/关联数组、`shopt` | 报错（`set -o pipefail`/`noclobber` 与 `set -e`/`-u` 已支持，见 `capability` §3.1） |
 | 作业控制 `jobs`/`fg`/`bg` | `&` 为**真异步**、`wait`/`$!` 可用；**作业控制一律不做**（`jobs` 127、`kill %N` 报错、`fg`/`bg`/`disown` 无）；进程围栏见 `capability` §4.1 |
 | PowerShell / cmd 语法 | 不解析、不翻译 |
 
-本轮实测的真实命令里出现过的 `<<<`（给交互程序喂 stdin）与 `time`（计时）已实现，语义口径与已知差异以 `docs/vbash-capability.md` §3.1/§3.3 为准。
+本轮实测的真实命令里出现过的 `<<<`（给交互程序喂 stdin）与 `time`（计时）已实现；反引号 `` `…` `` 按 bash 语法完整性补齐（语料 0 次）。语义口径与已知差异以 `docs/vbash-capability.md` §3.1/§3.3 为准。
 
 ### 3.5 进程替换 `<()` / `>()`（2026-11-27 定，同日实施完成）
 
@@ -278,7 +277,7 @@ run_shell(command)
 |---|---|---|
 | `T3/122-double-bracket` | exit 0, `stdout: exists` | 不支持 |
 | `T3/113-case-basic`、`T3/114` | exit 0, 要求通过 | 不支持 |
-| `X/027-backtick-not-used` | exit 0, `stdout: hi` | 不做 |
+| `X/027-backtick-not-used` | exit 0, `stdout: hi` | 已实现（2026-12-09），用例已去掉 `optional` |
 | `T3/123-arith-in-condition` | exit 0（含 `$(( ))`，这个是支持的） | — |
 
 更关键的是**门槛算不出来**：`T3` 层 = heredoc 20 条 + 控制流 25 条 = 45 条，
@@ -289,7 +288,7 @@ run_shell(command)
 
 1. `run.py` 分层键改为按用例名前缀：`T3h/*`（heredoc）与 `T3c/*`（控制流）分别统计
 2. 门槛表改为：`T0=100, T1=100, T2=95, T3h=90, T3c=可选, C=100, X=100`
-3. §3.4 的构造用例（`[[ ]]`/反引号/`case`）标 `optional: true`，**只比「报错不崩」**，
+3. §3.4 的构造用例（`[[ ]]`/`case`）标 `optional: true`，**只比「报错不崩」**，
    不计入必过集——即 golden 改为"不校验 stdout，只校验不挂起且退出码合理"
 
 ## 8 分步实施与验收门槛

@@ -308,3 +308,120 @@ command:
 command:
   set -u
   echo "${!}"
+
+--- name: T2/066-backtick-basic
+command:
+  echo `echo hi`
+
+--- name: T2/067-backtick-in-double-quote
+command:
+  echo "a`echo hi`b"
+
+--- name: T2/068-backtick-nested-escaped
+command:
+  echo `echo \`echo deep\``
+
+--- name: T2/069-backtick-debackslash-dollar
+command:
+  x=1
+  echo `echo \$x`
+  echo `echo \\$x`
+
+--- name: T2/070-backtick-debackslash-other
+command:
+  echo `echo a\tb`
+  echo `echo "a\\b"`
+  echo `echo "a\"b"`
+
+--- name: T2/071-backtick-in-cmdsub
+command:
+  echo $(echo `echo in`)
+  echo $(echo `echo ")"`)
+
+--- name: T2/072-backtick-in-cmdsub-quotes
+command:
+  echo $(echo 'a`b')
+  echo $(echo "a`echo in`b")
+
+--- name: T2/073-backtick-in-braced
+command:
+  echo ${x:-`echo d`}
+  echo ${x:-`echo "a}b"`}
+  echo ${x:-`echo a}`}
+
+--- name: T2/074-backtick-in-braced-quotes
+command:
+  echo ${x:-'a`b'}
+  echo ${x:-"a`echo in`b"}
+  echo ${x:-"a}b"}
+  echo ${x:-'a}b'}
+
+--- name: T2/075-backtick-in-arith
+command:
+  echo $((`echo 1`+1))
+  echo $((1+`echo 2`*2))
+  echo $(( `echo 1` ))
+
+--- name: T2/076-backtick-in-substring
+command:
+  x=abcdef
+  echo ${x:`echo 1`:2}
+
+--- name: T2/077-backtick-in-heredoc
+command:
+  cat <<EOF
+`echo h`
+${x:-`echo g`}
+EOF
+
+--- name: T2/078-backtick-heredoc-quoted
+command:
+  cat <<'EOF'
+`echo h`
+EOF
+
+--- name: T2/079-backtick-single-quote-literal
+command:
+  echo '`echo hi`'
+  echo "a\`b"
+
+--- name: T2/080-backtick-ifs-split
+command:
+  for i in `echo "a b"`; do echo "<$i>"; done
+
+--- name: T2/081-backtick-trailing-newline
+command:
+  x=`printf 'a\n\n'`
+  echo "[$x]"
+
+--- name: T2/082-backtick-exit-status
+command:
+  v=`exit 3`
+  echo $?
+
+--- name: T2/083-backtick-body-comment
+command:
+  echo `echo a # b`
+
+--- name: T2/084-backtick-in-procsub
+command:
+  cat <(echo `echo ps`)
+
+--- name: T2/085-backtick-in-here-string
+command:
+  cat <<< `echo hs`
+
+--- name: T2/086-backtick-file-sub
+command:
+  printf 'x\n' > f
+  echo `< f`
+
+--- name: T2/087-backtick-two-on-line
+command:
+  echo `echo a` `echo b`
+  v=`echo c`; echo $v
+
+--- name: T2/088-backtick-in-assign-braced
+command:
+  echo ${x:-`echo ${y:-z}`}
+  echo `echo ${y:-z}`

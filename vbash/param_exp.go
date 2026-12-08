@@ -132,6 +132,9 @@ func splitSubstringArg(s string) (string, string, bool) {
 			if depth > 0 {
 				depth--
 			}
+		case '`':
+			next, _ := skipBacktickRunes(src, i)
+			i = next - 1
 		case ':':
 			if depth == 0 {
 				return string(src[:i]), string(src[i+1:]), true

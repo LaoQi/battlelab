@@ -122,10 +122,9 @@ command:
   echo '$((1+1))'
 
 --- name: X/027-backtick-not-used
-# 语料中引号外反引号 0 次；若实现不支持，应报错而非误解析
+# 语料中引号外反引号 0 次；实现后按普通命令替换校验输出
 command:
   echo `echo hi`
-optional: true
 
 --- name: X/028-trailing-backslash
 command:
@@ -236,5 +235,33 @@ skip_golden: true
 # set -e 下照常打印计时后退出
 command:
   set -e; time false; echo after
+expect_exit: 1
+skip_golden: true
+
+--- name: X/047-backtick-unterminated
+# 未闭合反引号：解析期报错、零输出（诊断文案与 bash 不同，故 skip_golden）
+command:
+  echo before; echo `echo hi
+expect_exit: 2
+skip_golden: true
+
+--- name: X/048-backtick-nested-unescaped
+# 结束符是第一个未转义反引号：嵌套必须写 \` ，否则未闭合
+command:
+  echo `echo `echo hi`
+expect_exit: 2
+skip_golden: true
+
+--- name: X/049-backtick-escaped-tail
+# 末尾的 \` 是转义反引号，不构成结束符
+command:
+  echo `echo \`
+expect_exit: 2
+skip_golden: true
+
+--- name: X/051-backtick-arith-close-paren
+# 反引号体内的 ) 不结束 $(( ))：展开后算术语法错误
+command:
+  echo $((`echo ")"`+1))
 expect_exit: 1
 skip_golden: true

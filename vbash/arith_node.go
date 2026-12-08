@@ -382,6 +382,9 @@ func (a *arithParser) parsePrimary() (*arithNode, error) {
 			return v, nil
 		}
 	}
+	if a.peek() == '`' {
+		return a.parseBacktickOperand()
+	}
 	name := a.readName()
 	if name != "" {
 		if a.accept("[") {
@@ -518,6 +521,9 @@ func skipDelimited(src []rune, i int, open, close rune) int {
 			if depth == 0 {
 				return i + 1
 			}
+		case '`':
+			next, _ := skipBacktickRunes(src, i)
+			i = next - 1
 		}
 		i++
 	}
@@ -539,8 +545,48 @@ func skipArithSub(src []rune, i int) int {
 				return i + 1
 			}
 			depth--
+		case '`':
+			next, _ := skipBacktickRunes(src, i)
+			i = next - 1
 		}
 		i++
 	}
 	return i
+}
+
+func skipBacktickRunes(src []rune, i int) (int, bool) {
+	i++
+	for i < len(src) {
+		r := src[i]
+		i++
+		if r == '\\' {
+			if i < len(src) {
+				i++
+			}
+			continue
+		}
+		if r == '`' {
+			return i, true
+		}
+	}
+	return i, false
+}
+
+func (a *arithParser) parseBacktickOperand() (*arithNode, error) {
+	start := a.i
+	end, ok := skipBacktickRunes(a.src, a.i)
+	if !ok {
+		return nil, a.errf("` 未闭合")
+	}
+	a.i = end
+	text := string(a.src[start:end])
+	segs, err := lexWordSegments(text)
+	if err != nil {
+		return nil, err
+	}
+	return &arithNode{
+		Kind: arithSub,
+		Word: Word{Segments: segs, Text: text, Pos: a.pos, End: a.pos},
+		Pos:  a.pos,
+	}, nil
 }

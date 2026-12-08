@@ -455,7 +455,9 @@ func (l *lexer) readWord(start Pos) (Token, error) {
 			l.advance()
 			w.literal("$")
 		case '`':
-			return Token{}, unsupported("反引号命令替换", "改用 $(...)", l.pos())
+			if err := l.readBacktick(w); err != nil {
+				return Token{}, err
+			}
 		default:
 			l.advance()
 			w.literalRune(r)
@@ -525,6 +527,48 @@ func (l *lexer) beginQuoted(w *wordBuilder, mode WordMode) {
 	pos := l.pos()
 	w.setMode(mode, pos)
 	w.mark()
+}
+
+func deBackslash(s string) string {
+	src := []rune(s)
+	out := make([]rune, 0, len(src))
+	for i := 0; i < len(src); i++ {
+		if src[i] == '\\' && i+1 < len(src) && (src[i+1] == '$' || src[i+1] == '`' || src[i+1] == '\\') {
+			i++
+		}
+		out = append(out, src[i])
+	}
+	return string(out)
+}
+
+func (l *lexer) readBacktick(w *wordBuilder) error {
+	start := l.pos()
+	l.advance()
+	var b strings.Builder
+	b.WriteRune('`')
+	if !l.copyBacktickBody(&b) {
+		return &SyntaxError{Msg: "` 未闭合", Pos: start}
+	}
+	raw := b.String()
+	w.segment(SegCmdSub, raw, deBackslash(raw[1:len(raw)-1]), start)
+	return nil
+}
+
+func (l *lexer) copyBacktickBody(b *strings.Builder) bool {
+	for !l.eof() {
+		r := l.advance()
+		b.WriteRune(r)
+		if r == '\\' {
+			if !l.eof() {
+				b.WriteRune(l.advance())
+			}
+			continue
+		}
+		if r == '`' {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *lexer) readDollar(w *wordBuilder) (bool, error) {
@@ -608,6 +652,10 @@ func (l *lexer) readArith(w *wordBuilder, pos Pos) error {
 				b.WriteRune(l.advance())
 			}
 			continue
+		case '`':
+			b.WriteRune(r)
+			l.copyBacktickBody(&b)
+			continue
 		}
 		b.WriteRune(r)
 	}
@@ -638,6 +686,8 @@ func (l *lexer) readProcSubWord(start Pos, glued bool) (Token, error) {
 				quote = 0
 			} else if r == '\\' && quote == '"' && !l.eof() {
 				b.WriteRune(l.advance())
+			} else if r == '`' && quote == '"' {
+				l.copyBacktickBody(&b)
 			}
 			continue
 		}
@@ -681,6 +731,10 @@ func (l *lexer) readProcSubWord(start Pos, glued bool) (Token, error) {
 				b.WriteRune(l.advance())
 			}
 			continue
+		case '`':
+			b.WriteRune(r)
+			l.copyBacktickBody(&b)
+			continue
 		}
 		b.WriteRune(r)
 	}
@@ -706,6 +760,8 @@ func (l *lexer) readCmdSub(w *wordBuilder, pos Pos) error {
 				quote = 0
 			} else if r == '\\' && quote == '"' && !l.eof() {
 				b.WriteRune(l.advance())
+			} else if r == '`' && quote == '"' {
+				l.copyBacktickBody(&b)
 			}
 			continue
 		}
@@ -730,6 +786,10 @@ func (l *lexer) readCmdSub(w *wordBuilder, pos Pos) error {
 				b.WriteRune(l.advance())
 			}
 			continue
+		case '`':
+			b.WriteRune(r)
+			l.copyBacktickBody(&b)
+			continue
 		}
 		b.WriteRune(r)
 	}
@@ -742,9 +802,23 @@ func (l *lexer) readBraced(w *wordBuilder, pos Pos) error {
 	l.advance()
 	var b strings.Builder
 	depth := 0
+	quote := rune(0)
 	for !l.eof() {
 		r := l.advance()
+		if quote != 0 {
+			b.WriteRune(r)
+			if r == quote {
+				quote = 0
+			} else if r == '\\' && quote == '"' && !l.eof() {
+				b.WriteRune(l.advance())
+			} else if r == '`' && quote == '"' {
+				l.copyBacktickBody(&b)
+			}
+			continue
+		}
 		switch r {
+		case '\'', '"':
+			quote = r
 		case '{':
 			depth++
 			if depth > maxNestDepth {
@@ -762,6 +836,10 @@ func (l *lexer) readBraced(w *wordBuilder, pos Pos) error {
 			if !l.eof() {
 				b.WriteRune(l.advance())
 			}
+			continue
+		case '`':
+			b.WriteRune(r)
+			l.copyBacktickBody(&b)
 			continue
 		}
 		b.WriteRune(r)
@@ -809,7 +887,10 @@ func (l *lexer) readDoubleQuoted(w *wordBuilder) error {
 				w.literalRune('\\')
 			}
 		case '`':
-			return unsupported("反引号命令替换", "改用 $(...)", l.pos())
+			l.unread()
+			if err := l.readBacktick(w); err != nil {
+				return err
+			}
 		case '$':
 			l.unread()
 			expanded, err := l.readDollar(w)
@@ -1002,7 +1083,9 @@ func lexHeredocSegments(text string) ([]Segment, error) {
 				w.literalRune('\\')
 			}
 		case '`':
-			return nil, unsupported("反引号命令替换", "改用 $(...)", l.pos())
+			if err := l.readBacktick(w); err != nil {
+				return nil, err
+			}
 		case '$':
 			expanded, err := l.readDollar(w)
 			if err != nil {
