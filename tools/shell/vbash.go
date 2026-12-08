@@ -172,6 +172,9 @@ func (t *Tool) hostHandler(h *sessionHost) vbash.Handler {
 			cwd:   r.HostDir(),
 			env:   r.Env.Environ(),
 			front: !r.Background(),
+			// 作业 id：同一条管道的各段带同一个值，宿主据此把它们归进
+			// 同一个进程组（管道中间段因此也能成为前台组读 /dev/tty）。
+			job: r.JobID(),
 			// stdin 未被重定向/接管道时，命令的 stdin 接虚拟 tty：这样
 			// `tty`、`test -t 0`、直接读 stdin 的程序行为与真实 shell 一致。
 			// 有管道/重定向/heredoc 时一律走协议搬运。

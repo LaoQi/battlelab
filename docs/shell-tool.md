@@ -257,16 +257,32 @@ client := NewClient(cfg, ToolDefs(tool.profile))   // 工具清单随 client 定
 `Permission denied`）；而「子进程 stdin 是否正好是借出的 slave」这个授终端判据，又把
 `sudo ... < /dev/null`、`cmd | sudo ...` 这类显式重定向 stdin 的前台命令误判成后台。
 
-现按真实 bash 的模型改：**会话只建立一次，命令只建自己的进程组**。宿主也不再消费调用方
-借出的 pts——它自建一台虚拟 pty 并成为该 pty 的会话首进程与前台组；父子进程间只走宿主的
-stdin/stdout（9 字节帧头 `type+jobID+len`、8 种帧型，jobID 多路复用并发命令），不依赖
-socketpair、`ExtraFiles` 或 `/proc/<ppid>/fd`——这三样在 Windows 上都不存在，而 vbash 要求
-跨平台一致。
+现按真实 bash 的模型改：**会话只建立一次，每个作业（一条管道）一个进程组**。宿主也不再
+消费调用方借出的 pts——它自建一台虚拟 pty 并成为该 pty 的会话首进程（**但不是前台组**，
+见下）；父子进程间只走宿主的 stdin/stdout（9 字节帧头 `type+jobID+len`、8 种帧型，jobID
+多路复用并发命令），不依赖 socketpair、`ExtraFiles` 或 `/proc/<ppid>/fd`——这三样在
+Windows 上都不存在，而 vbash 要求跨平台一致。
+
+**每个作业一个进程组**（2026-12-08 修）：一条管道的各段共用一个进程组，作业运行期该组就是
+终端前台组，宿主自己不在其中——与真实 bash 实测一致（三段管道各段 `pgid` 相同且 `== tpgid`，
+bash 自己不在组里）。此前每条命令各自建组、各自 `tcsetpgrp`，一台 tty 只有一个前台组，
+管道各段并发启动时谁最后启动谁赢，**非末段的交互程序（`sudo`/`ssh`/`gpg`）于是落在后台组**：
+调用方启动时忽略的 `SIGTTIN` 沿 exec 继承下来，后台组读 `/dev/tty` 不排队、直接 `EIO`，
+交互程序原地重打提示（实测刷屏）、按键永不消费。现在：
+
+- 解释器给每次 `runPipeline` 分配作业 id（`Runner.JobID()`），同一条管道各段带同一个值
+  经协议（`reqPayload.job`）交给宿主；子 shell、命令替换、进程替换各自是新作业。
+- 宿主按**到达顺序**选组长（管道段可能是内建命令、根本不产生宿主作业），组长 `Setpgid`
+  起自己的组并放行其余段；其余段 `Setpgid+Pgid` 入组，组长起不来或等待超时则退化为自建组。
+- 每个前台段启动后都把**作业组**设为前台组并 `SIGCONT`（幂等，不互抢）；前台组**不回收**
+  ——宿主只读写 master、不读 tty，下一个作业直接覆盖。
+- 宿主把 `SIGTTIN` 恢复默认处置（`ctty.DefaultTTIN`）：窗口期里被停住的段在成为前台组后
+  被 `SIGCONT` 唤醒，重试即合法前台读。
 
 | 角色 | 谁 | 做什么 |
 |---|---|---|
 | 调用方进程 | tanya（入口调 `shell.RunSessionHostIfRequested()`） | 起 stdio 直连的宿主进程；跑解释器；interactive 时借 `LendFull` 接 `ttyRelay` 双向泵 |
-| 会话宿主 | 同一可执行文件自举（`BecomeSessionLeader`） | 自建虚拟 pty、是它的会话首进程与前台组；逐条执行命令（各建进程组、前台命令 `tcsetpgrp`）、stdio 按帧搬运 |
+| 会话宿主 | 同一可执行文件自举（`BecomeSessionLeader`） | 自建虚拟 pty、是它的会话首进程；按作业建进程组并把作业组设为前台组、stdio 按帧搬运 |
 | 解释器 | 调用方进程内（`vbash.RunScript`） | 只做语法与内建，外部命令经 `vbash.Config.Handler` 交给宿主 |
 
 要点：
@@ -295,11 +311,16 @@ socketpair、`ExtraFiles` 或 `/proc/<ppid>/fd`——这三样在 Windows 上都
   宿主启动后先回报 pgid，父进程超时/中断时按组 `SIGCONT`+`SIGKILL`（先 CONT 唤醒可能被
   `SIGTTIN`/`SIGTTOU` 停住的组）。
 - **前台标记来自解释器**：只有解释器知道这条命令是不是 `&` 起的作业（`reqPayload.front`）。
-  前台命令被设为虚拟 tty 的前台组，`cmd < /dev/null`、`a | cmd` 照样拿得到 `/dev/tty`。
-- **`ctty` 会话原语**：`BecomeSessionLeader`/`SetForeground`/`IgnoreTTOU`。宿主 `setsid` 后
-  必须 `IgnoreTTOU`，否则自己做 `tcsetpgrp` 会被停住。
+  前台作业的**作业组**被设为虚拟 tty 的前台组，`cmd < /dev/null`、`a | cmd` 照样拿得到
+  `/dev/tty`，管道**任意段**（含非末段）的交互程序都是合法前台读。
+- **`ctty` 会话原语**：`BecomeSessionLeader`/`SetForeground`/`IgnoreTTOU`/`DefaultTTIN`。
+  宿主 `setsid` 后必须 `IgnoreTTOU`，否则自己做 `tcsetpgrp` 会被停住；`SIGTTIN` 则必须
+  **恢复默认**——沿 exec 继承来的 `SIG_IGN` 会让后台组读终端立刻 `EIO` 而不是排队等前台
+  （`signal.Reset` 清不掉继承来的 `SIG_IGN`，`DefaultTTIN` 走 `Notify`+`Stop` 实测有效）。
 - **后台作业仍能打开 `/dev/tty`**（与真实 bash 一致）：差别的表现是读终端会被 `SIGTTIN` 停住，
-  而不是打不开。`TestVbashHostBackgroundNotForeground` 锁的就是这条。
+  而不是打不开。`TestVbashHostBackgroundNotForeground` 与 `TestVbashHostBackgroundReadStops`
+  锁的就是这条。注意**简单命令的 `&`**（`vbash` 的 `startAsync`）由调用方进程直接起、不经宿主，
+  继承的是调用方的信号处置；只有后台管道 / 复合命令 / 函数 / 内建才走宿主这条路。
 - **interactive 的呈现**：`ttyRelay` 把真实终端按键泵进虚拟 tty、虚拟 tty 输出经 `onTTY` 上屏
   并同时进工具结果；中间的桥 pty 被 `relayPipeMode` 设为哑管道（关 `ECHO`/`ECHONL`/`ICANON`/
   `ISIG`/`OPOST`），回显与行编辑职责完全交给虚拟 tty——`sudo`/`ssh` 关掉的回显端到端生效，

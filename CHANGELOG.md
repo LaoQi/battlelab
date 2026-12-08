@@ -1,3 +1,37 @@
+## 2026-12-08 fix(tools/shell,vbash): 管道各段共用作业进程组——非末段交互程序不再刷屏
+
+**起因**：`interactive: true` 下管道**非末段**的交互程序（`sudo`/`ssh`/`gpg`）读不到终端：提示原地重打
+（实测约 170 行/秒）、按键永不消费。两条缺一不可：
+
+1. 宿主给**每条命令**自建进程组并各自 `tcsetpgrp`，而一台 tty 只有一个前台组，管道各段并发启动时
+   谁最后启动谁赢——非末段于是落在后台组；
+2. 调用方启动时忽略的 `SIGTTIN`/`SIGTTOU`（`ctty.IgnoreJobSignals`）沿 exec 继承到宿主再到命令，
+   后台组读 `/dev/tty` 不排队、直接 `EIO`。
+
+**改法**（对齐真实 bash：一个作业 = 一条管道共用一个进程组，该组在作业运行期是前台组，shell 自己不在其中）：
+
+- `vbash`：`Runner.JobID()` —— 每次 `runPipeline` 分配作业 id，同一条管道各段同 id；子 shell、命令替换、
+  进程替换各自是新作业（`branch()` 不复制）。
+- 协议：`reqPayload.job`（`flags` 之后 4 字节大端，解码侧容忍缺失）；`frameStart` 改报**所在进程组**的 id
+  （Windows 仍报 pid），父进程杀组即杀整条管道。
+- 宿主（posix）：按作业分组，组长由**到达顺序**选（管道段可能是内建命令、不产生宿主作业），组长
+  `Setpgid` 起组并放行其余段，其余段 `Setpgid+Pgid` 入组；组长起不来/等待超时（`hostLeaderWait`，
+  取 `hostReadyTimeout/2`，必须小于父进程等 `frameStart` 的窗口）退化为自建组。每个前台段都把**作业组**
+  设为前台组并 `SIGCONT`（幂等，不互抢）；**前台组不回收**（宿主只读写 master）。
+- `ctty.DefaultTTIN()`：把 `SIGTTIN` 恢复默认处置。`signal.Reset` 清不掉**继承来的** `SIG_IGN`
+  （实测 `/proc/self/status` 的 `SigIgn` 不变），`Notify`+`Stop` 有效；窗口期被停住的段成为前台组后由
+  `SIGCONT` 唤醒。
+- Windows 宿主不变（忽略 `req.job`，按进程树杀）。
+
+**影响**：`&` 作业语义不变。**简单命令的 `&`** 仍由 `vbash` 的 `startAsync` 在调用方进程里直接起、不经宿主，
+继承的是调用方的信号处置；只有后台管道 / 复合命令 / 函数 / 内建走宿主这条路。
+
+**验证**：新增 `vbash/jobid_test.go`、`ctty/session_signal_linux_test.go`、
+`tools/shell/vbash_jobgroup_linux_test.go`（各段同组且为前台组、组长失败退化、`^C` 杀作业组而宿主存活、
+后台读终端被 `SIGTTIN` 停住、管道首段假 sudo 提示 1 次并阻塞到超时），并强化
+`TestVbashHostBackgroundNotForeground`；刷屏用例在修复前确定性复现（`read: 输入/输出错误` ×50）、修复后通过。
+`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿。
+
 ## 2026-12-03 refactor(tools): 门面收口——删 `Options`/`Shell`，配置改用各包自己的类型
 
 **起因**：`tools.Options` 是 `shell.Config`(8 字段) + `image.Config`(5 字段) 的平铺副本，加一个字段要改三处；

@@ -28,10 +28,11 @@ const (
 	frameTTYIn byte = 7 // 写进虚拟 tty 的数据（用户按键转发）
 
 	// 宿主 → 父进程
-	frameStart byte = 4 // 命令已启动：payload 为 4 字节 pgid（启动失败为 0）
-	frameData  byte = 5 // 输出数据：payload 首字节为 fd 号（1=stdout、2=stderr），其后是数据
-	frameExit  byte = 6 // 命令已退出：payload 为 4 字节退出码
-	frameTTY   byte = 8 // 虚拟 tty 上的输出（命令直接写 /dev/tty 的内容）
+	frameStart byte = 4 // 命令已启动：payload 为 4 字节「该命令所在进程组」的 id
+	// （posix；Windows 宿主没有进程组概念，仍报 pid）；启动失败为 0
+	frameData byte = 5 // 输出数据：payload 首字节为 fd 号（1=stdout、2=stderr），其后是数据
+	frameExit byte = 6 // 命令已退出：payload 为 4 字节退出码
+	frameTTY  byte = 8 // 虚拟 tty 上的输出（命令直接写 /dev/tty 的内容）
 )
 
 // errHostProtocol 表示帧格式非法（长度溢出、类型未知等）。
@@ -161,6 +162,10 @@ type reqPayload struct {
 	// stdinTTY 表示该命令的 stdin 未被重定向：宿主把它接到虚拟 tty，
 	// 与真实 shell 里「命令的 stdin 就是终端」一致。
 	stdinTTY bool
+	// job 是解释器给的作业 id：一条管道一个，同一条管道的各段带同一个值，
+	// 宿主据此把它们归进同一个进程组（一个作业一个组，组在作业运行期是
+	// 终端前台组）。0 表示解释器没给作业 id，宿主退化为「各段各自建组」。
+	job uint32
 }
 
 // encodeReq 编码请求帧 payload：可执行路径 + argv + cwd + env + 标记位。
@@ -177,6 +182,8 @@ func encodeReq(r reqPayload) []byte {
 		flags |= 2
 	}
 	out = append(out, flags)
+	// 作业 id 追加在标记位之后（4 字节大端）；老格式没有这段，解码侧容忍。
+	out = append(out, putU32(r.job)...)
 	return out
 }
 
@@ -213,5 +220,10 @@ func decodeReq(p []byte) (reqPayload, bool) {
 	if len(pathList) > 0 {
 		path = pathList[0]
 	}
-	return reqPayload{path: path, argv: argv, cwd: cwd, env: env, front: rest[0]&1 != 0, stdinTTY: rest[0]&2 != 0}, true
+	// 作业 id 是可选尾段：缺失（老格式）按 0 处理，退化为「各自建组」。
+	var job uint32
+	if len(rest) >= 5 {
+		job = binary.BigEndian.Uint32(rest[1:5])
+	}
+	return reqPayload{path: path, argv: argv, cwd: cwd, env: env, front: rest[0]&1 != 0, stdinTTY: rest[0]&2 != 0, job: job}, true
 }

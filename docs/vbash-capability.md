@@ -228,19 +228,27 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 | macOS | 同 Linux | 同上 | 同上（`make cross` 仅保证编译通过，未真机验证） |
 | Windows | `CONIN$` 直通 | 只有 stdin 是终端，输出仍走结果管道 | 无 `/dev/tty` 概念 |
 
-关键语义（2026-11-10 改口径：会话只建立一次，命令只建自己的进程组）：
+关键语义（2026-11-10 改口径：会话只建立一次；2026-12-08 改：每个作业一个进程组）：
 
 - **会话宿主**：借出 pty 后，调用方用**当前可执行文件**自举一个 `setsid`+`TIOCSCTTY` 的会话首进程，
-  由它持有这台 pts 并 fork 每条外部命令、按需 `tcsetpgrp` 管前台组。解释器自己不能 `setsid`
+  由它持有这台 pts 并 fork 每条外部命令、按作业管进程组与前台组。解释器自己不能 `setsid`
   （会脱离 REPL 的终端），而让每条命令各自 `setsid` 会让并发存活的管道各段互相抢一个 pts
   （第二段 `EPERM`，表现为 `echo x | cat | cat` 报 `Permission denied`）。调用方二进制因此必须在入口
   调用 `shell.RunSessionHostIfRequested()`，漏接即 `interactive` 一律失败。
+- **每个作业（一条管道）一个进程组**（2026-12-08）：同一条管道各段共用一个进程组，作业运行期
+  该组就是终端前台组，宿主自己不在其中（与真实 bash 实测一致）。组长由宿主按到达顺序选，
+  前台组不回收。此前每条命令各自建组、各自 `tcsetpgrp`，一台 tty 只有一个前台组，管道各段
+  并发启动时谁最后启动谁赢——非末段的 `sudo`/`ssh`/`gpg` 于是落在后台组读 `/dev/tty`，
+  继承来的 `SIGTTIN` 忽略让读立刻 `EIO`，提示原地重打刷屏、按键永不消费。宿主因此还要把
+  `SIGTTIN` 恢复默认处置（`ctty.DefaultTTIN`），窗口期被停住的段成为前台组后由 `SIGCONT` 唤醒。
 - **前台标记由解释器给出**：`vbash.CmdState{Background, InPipeline}` 随 `ConfigureCmd` 传递给实现方，
   控制终端经**额外 fd**（子进程 `fd 3`，`Ctty` 指向它）交付。判据因此与「子进程 stdin 是什么」彻底
   解耦——早先拿 stdin 形态当判据，把 `sudo ... < /dev/null`、`cmd | sudo ...` 这类显式重定向 stdin
   的前台命令误判成后台，它们进新会话却拿不到 ctty，`sudo` 报「读取密码需要一个终端」。
 - **后台作业同样能打开 `/dev/tty`**：这是真实 bash 的行为，差别的表现是读终端会被 `SIGTTIN` 停住，
-  而不是打不开（`TestVbashInteractiveBackgroundSharesTerminal`）。
+  而不是打不开（`TestVbashHostBackgroundReadStops`）。注意**简单命令的 `&`**（`vbash` 的
+  `startAsync`）由调用方进程直接起、不经宿主，继承的是调用方的信号处置；只有后台管道 /
+  复合命令 / 函数 / 内建才走宿主这条路。
 - **内存形态的 stdio 由父进程桥接**：`< /dev/null` 的空读取器、heredoc 字符串、捕获 buffer 都不是
   fd，父进程建临时管道搬运——宿主协议只认 fd 编号（经 `/proc/<ppid>/fd/<n>` 打开）。
 - **`GPG_TTY`/`SSH_TTY` 指向借出的设备**：gpg、ssh 否则会去问 agent 要终端或读到一个已失效的旧值。

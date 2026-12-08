@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type Runner struct {
@@ -46,6 +47,11 @@ type Runner struct {
 	procSubs       []*procSub
 	rootProcSubs   []*procSub
 	procSubPersist bool
+
+	// jobID 是本 runner 当前所在作业（一条管道）的 id，由 runPipeline 分配。
+	// 只用于让宿主把同一条管道的各段归进同一个进程组，不参与退出码、
+	// 作业表或 `$!` 语义。
+	jobID uint32
 }
 
 // CmdState 描述一条外部命令相对终端的处境，随 ConfigureCmd 一起交给实现方。
@@ -61,6 +67,21 @@ type CmdState struct {
 // Background 报告当前 runner 是否处在 `&` 起的后台作业里。
 // Handler 实现用它决定是否让命令取得终端。
 func (r *Runner) Background() bool { return r.bg }
+
+// jobSeq 给每次 runPipeline 发一个进程内唯一的作业 id。
+// 包级而非 Runner 级：一条管道各段是各自 branch 出来的 runner，
+// 靠包级序号才能拿到同一个 id。
+var jobSeq atomic.Uint32
+
+func nextJobID() uint32 { return jobSeq.Add(1) }
+
+// JobID 报告本 runner 当前所在作业（一条管道）的 id。
+//
+// 同一条管道的各段拿到同一个 id，宿主据此把它们归进同一个进程组；
+// 子 shell、命令替换、进程替换、后台分支各自进 runPipeline，拿自己的新 id。
+// 尚未进过 runPipeline 的 runner（例如 `&` 直接起的那条简单命令）返回 0，
+// 宿主按「各自建组」的退化路径处理。
+func (r *Runner) JobID() uint32 { return r.jobID }
 
 // Handler 接管外部命令的执行（调用方据此把命令交给会话宿主等独立进程）。
 //
@@ -302,6 +323,9 @@ func (r *Runner) runAndOr(and *AndOr, io *IO) (int, error) {
 }
 
 func (r *Runner) runPipeline(pl *Pipeline, io *IO) (int, error) {
+	// 一个作业 = 一条管道：整条管道共用一个 id。
+	id := nextJobID()
+	r.jobID = id
 	if len(pl.Commands) == 1 {
 		code, err := r.runCommand(pl.Commands[0], io)
 		if pl.Bang && err == nil {
@@ -322,6 +346,7 @@ func (r *Runner) runPipeline(pl *Pipeline, io *IO) (int, error) {
 	for i, cmd := range pl.Commands {
 		last := i == len(pl.Commands)-1
 		branch := r.branch(base.Clone(), io)
+		branch.jobID = id // 每段同一个作业 id；branch() 本身不复制它
 		// 非末尾段处在管道中间：只有末尾段才是「面对终端」的前台命令。
 		branch.inPipe = !last
 		childIO := io.clone()

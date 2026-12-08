@@ -20,14 +20,15 @@ import (
 // 解释器跑在 tanya 进程内，不能让 tanya 自己 setsid（会脱离真实终端），
 // 也不能让每条命令各自 setsid 去抢同一个终端（管道各段并发存活时会互相
 // 抢而 EPERM，历史上 `echo x | cat | cat` 就报过 Permission denied）。
-// 于是把「会话首进程」独立出来：会话只建立一次，各命令只建自己的进程组。
+// 于是把「会话首进程」独立出来：会话只建立一次，每个作业（一条管道）一个进程组，
+// 作业运行期该组是终端前台组，宿主自己不在其中（与真实 bash 一致）。
 //
 // 进程间只走宿主的 stdin/stdout（见 transport.go），不依赖 socketpair、
 // ExtraFiles 或 /proc/<ppid>/fd —— 那三样在 Windows 上都不存在。
 //
 // 平台差异全部收在 hostPlatform（sessionhost_posix.go / sessionhost_windows.go）：
-// POSIX 分配虚拟 pty 并让宿主成为其会话首进程与前台组；Windows 没有这套概念，
-// 退化为「进程组 + taskkill 树杀」。
+// POSIX 分配虚拟 pty 并让宿主成为其会话首进程（前台组归作业组，宿主不在其中）；
+// Windows 没有这套概念，退化为「进程组 + taskkill 树杀」。
 
 const (
 	// hostEnvVar 是宿主的自举开关：被设置时进程不跑业务，直接进入宿主循环。
