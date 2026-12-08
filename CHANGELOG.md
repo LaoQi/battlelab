@@ -1,3 +1,20 @@
+## 2026-12-09 chore(shell): vbash 工具描述去掉「实验特性」与清单外的平台说明
+
+**起因**：描述开头的「实验特性」标注对读描述的一方没有信息量；清单外那句「进程替换在没有命名管道的
+平台（Windows）不可用」本来就可以由清单本身表达——清单应该按平台构建。
+
+**改法**：
+
+- `MsgVbashDesc` 拆成 `MsgVbashDescFmt`（框架）+ `MsgVbashUnsupported`（基础清单）+
+  `MsgVbashUnsupportedWindows`（平台追加项），由 `vbashDesc(plat)` 按 `plat.GOOS` 拼装：
+  Windows 的清单多一项「进程替换」，linux/darwin 不含。
+- 去掉「实验特性」与清单外的平台限制句。
+- `vbash_test.go`：清单断言按平台分支（Windows 必须含进程替换、其余平台不得含），新增
+  `TestVbashDescPlatformList` 直接覆盖三个平台的清单生成，并断言描述不再出现「实验特性」。
+- `docs/shell-tool.md` 同步。
+
+**验证**：`go build ./... && go vet ./... && go test ./...` 全绿；`make cross` 通过。
+
 ## 2026-12-09 feat(vbash): 支持反引号命令替换
 
 **起因**：bash 语法完整性——反引号是 shell 的基本构造，此前词法层一律 `UnsupportedError`

@@ -211,9 +211,17 @@ func (t *Tool) resolveCwd(cwd string) (string, error) {
 
 func (t *Tool) toolDesc() string {
 	if t.profile.Builtin {
-		return MsgVbashDesc + describeVbash(platform, t.programs)
+		return vbashDesc(platform) + describeVbash(platform, t.programs)
 	}
 	return describeShell(platform, t.profile, t.programs)
+}
+
+func vbashDesc(plat shellPlatform) string {
+	list := MsgVbashUnsupported
+	if plat.GOOS == "windows" {
+		list += "/" + MsgVbashUnsupportedWindows
+	}
+	return fmt.Sprintf(MsgVbashDescFmt, list)
 }
 
 func (t *Tool) environList() []string {

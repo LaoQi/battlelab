@@ -238,26 +238,47 @@ func TestVbashDescriptionMentionsInterpreter(t *testing.T) {
 
 func TestVbashDescriptionListsUnsupported(t *testing.T) {
 	desc := testVbashTool(t).toolDesc()
-	for _, want := range []string{"case", "[[ ]]", "数组", "select", "coproc"} {
-		if !strings.Contains(desc, want) {
-			t.Errorf("描述应列出不支持构造 %q，避免模型只能试错: %q", want, desc)
+	if strings.Contains(desc, "实验特性") {
+		t.Errorf("描述不应再标注实验特性: %q", desc)
+	}
+	want := []string{"case", "[[ ]]", "数组", "select", "coproc"}
+	// 清单只列真正报错的构造：把已支持的写进去会让模型无谓回避（${V:off:len}、
+	// 算术 n++/**、set -o pipefail、<<<、time、反引号都曾被误列）。
+	stale := []string{"pipefail", "${V:off:len}", "n++", "**", "<<<", "time", "反引号"}
+	if platform.GOOS == "windows" {
+		want = append(want, "进程替换")
+	} else {
+		stale = append(stale, "进程替换")
+	}
+	for _, w := range want {
+		if !strings.Contains(desc, w) {
+			t.Errorf("描述应列出不支持构造 %q，避免模型只能试错: %q", w, desc)
 		}
 	}
-	// 清单只列真正报错的构造：把已支持的写进去会让模型无谓回避（进程替换、
-	// ${V:off:len}、算术 n++/**、set -o pipefail 都曾被误列）。
 	seg := vbashUnsupportedSegment(desc)
 	if seg == "" {
 		t.Fatalf("描述里找不到「不支持 …，遇到请改用」清单: %q", desc)
 	}
-	for _, stale := range []string{"进程替换", "pipefail", "${V:off:len}", "n++", "**", "<<<", "time", "反引号"} {
-		if strings.Contains(seg, stale) {
-			t.Errorf("不支持清单误列已支持的构造 %q: %q", stale, seg)
+	for _, s := range stale {
+		if strings.Contains(seg, s) {
+			t.Errorf("不支持清单误列已支持的构造 %q: %q", s, seg)
 		}
 	}
 }
 
-// vbashUnsupportedSegment 取出描述里「不支持 」到「，遇到请改用」之间的清单文本，
-// 清单外的平台限制说明（如 Windows 上的进程替换）不参与误列判定。
+func TestVbashDescPlatformList(t *testing.T) {
+	if got := vbashDesc(shellPlatform{GOOS: "linux"}); strings.Contains(got, "进程替换") {
+		t.Errorf("linux 清单不应含进程替换: %q", got)
+	}
+	if got := vbashDesc(shellPlatform{GOOS: "darwin"}); strings.Contains(got, "进程替换") {
+		t.Errorf("darwin 清单不应含进程替换: %q", got)
+	}
+	if got := vbashDesc(shellPlatform{GOOS: "windows"}); !strings.Contains(got, "进程替换") {
+		t.Errorf("windows 清单应含进程替换: %q", got)
+	}
+}
+
+// vbashUnsupportedSegment 取出描述里「不支持 」到「，遇到请改用」之间的清单文本。
 func vbashUnsupportedSegment(desc string) string {
 	i := strings.Index(desc, "不支持 ")
 	j := strings.Index(desc, "，遇到请改用")
