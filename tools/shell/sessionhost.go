@@ -291,11 +291,20 @@ func (h *sessionHost) run(ctx context.Context, req reqPayload, in *vbash.IO) (in
 	}
 	// stdin 搬运：解释器给的 In 可能是管道读端、重定向文件或空读取器，
 	// 一律由父进程读出来发 frameIn，宿主再写进命令的 stdin 管道。
-	stdinDone := make(chan struct{})
-	go func() {
-		defer close(stdinDone)
-		h.pumpStdin(id, in.In)
-	}()
+	//
+	// stdinTTY 的 job **不起泵**：宿主已把它的 stdin 直接接虚拟 tty，父进程没有该搬运的
+	// 字节源；硬搬会把命令自己的提示回显行（`hostTTYReader` 取自虚拟 tty 的输出）当成
+	// 「用户输入」反复灌进 frameIn（实测一次调用 16 万帧），而且这个 goroutine 在命令
+	// 结束后不退出，会继续从 lineBuf 抢行、污染后续内建 read。Windows 宿主忽略
+	// stdinTTY（一律用管道），仍需搬运。
+	var stdinDone chan struct{}
+	if !req.stdinTTY || hostIgnoresStdinTTY {
+		stdinDone = make(chan struct{})
+		go func() {
+			defer close(stdinDone)
+			h.pumpStdin(id, in.In)
+		}()
+	}
 	var pgid int
 	select {
 	case pgid = <-j.pgid:

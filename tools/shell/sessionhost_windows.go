@@ -18,6 +18,10 @@ type hostPlatform struct {
 	mu sync.Mutex
 }
 
+// hostIgnoresStdinTTY 报告宿主是否忽略 reqPayload.stdinTTY、一律用管道接 stdin。
+// Windows 上为真：宿主没有虚拟 tty，stdin 一律走管道，父进程仍需搬运。
+const hostIgnoresStdinTTY = true
+
 func hostPlatformSetup(*frameWriter) (*hostPlatform, error) { return &hostPlatform{}, nil }
 
 // writeTTY 在 Windows 上无虚拟 tty，按键转发无落点。

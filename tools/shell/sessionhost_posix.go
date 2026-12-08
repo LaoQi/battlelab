@@ -43,6 +43,11 @@ type jobGroup struct {
 	frontSet bool
 }
 
+// hostIgnoresStdinTTY 报告宿主是否忽略 reqPayload.stdinTTY、一律用管道接 stdin。
+// POSIX 上为假：stdinTTY 的命令 stdin 直接接虚拟 tty，父进程没有可搬的字节源，
+// 因此不该为它起 stdin 泵（见 sessionhost.go 的 run）。
+const hostIgnoresStdinTTY = false
+
 // hostLeaderWait 是非组长段等组长确定组 id 的上限。
 //
 // 必须**小于**父进程等 frameStart 的 hostReadyTimeout：超时的段退化为自建组后

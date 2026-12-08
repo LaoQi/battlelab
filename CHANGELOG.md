@@ -1,3 +1,18 @@
+## 2026-12-08 fix(tools/shell): `stdinTTY` 的 job 不再起 stdin 泵
+
+**起因**：`pumpStdin` 对**每个** job 无条件启动，与 `stdinTTY` 无关；而 `stdinTTY` 的命令 stdin 已经
+直接接了虚拟 tty，父进程根本没有该搬运的字节源——它的「来源」是 `hostTTYReader`，取的是**虚拟 tty 的
+输出回显行**。后果：命令自己打印的提示行被当成「用户输入」反复灌进 `frameIn`（实测一次调用 164166 帧，
+全部堆在该 job 的 `pending` 里）；该 goroutine 在命令结束后不退出，继续从 `lineBuf` 抢行，后续内建 `read`
+可能拿错行。posix 上现无害（无人消费）但白占内存，Windows 上这些帧会真的喂给命令。
+
+**改法**：`run()` 里按 `!req.stdinTTY || hostIgnoresStdinTTY` 门控——宿主用管道接 stdin 时才搬运。
+`hostIgnoresStdinTTY` 是平台常量：posix 为 `false`（stdinTTY 直接接虚拟 tty），Windows 为 `true`
+（宿主没有虚拟 tty，一律用管道，仍需搬运）。
+
+**验证**：新增 `tools/shell/stdinpump_linux_test.go`（stdinTTY 的 job 零 `frameIn`、非 stdinTTY 的 job
+照常送达）；去掉门控该用例即红（实测 2 帧）。`gofmt -l` 干净、`go build/vet ./...`、`go test ./...` 全绿。
+
 ## 2026-12-08 fix(tools/shell,vbash): 管道各段共用作业进程组——非末段交互程序不再刷屏
 
 **起因**：`interactive: true` 下管道**非末段**的交互程序（`sudo`/`ssh`/`gpg`）读不到终端：提示原地重打
