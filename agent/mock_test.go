@@ -30,6 +30,9 @@ type mockStep struct {
 	reasoningForm string
 	rawSSE        []string
 	hold          time.Duration
+	// cutAfter > 0 时只发这么多条 SSE 数据就断连接（Content-Length 声明大于实际写入，
+	// 客户端会读到 io.ErrUnexpectedEOF），用于模拟流式期网络中断。
+	cutAfter int
 }
 
 type mockLLM struct {
@@ -108,12 +111,23 @@ func (m *mockLLM) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
+	if step.cutAfter > 0 {
+		w.Header().Set("Content-Length", "1000000")
+	}
 	flusher, _ := w.(http.Flusher)
+	sent, cut := 0, false
 	writeChunk := func(delta map[string]any) {
+		if cut {
+			return
+		}
 		b, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"delta": delta}}})
 		fmt.Fprintf(w, "data: %s\n\n", b)
 		if flusher != nil {
 			flusher.Flush()
+		}
+		sent++
+		if step.cutAfter > 0 && sent >= step.cutAfter {
+			cut = true
 		}
 	}
 
@@ -154,6 +168,9 @@ func (m *mockLLM) handleChat(w http.ResponseWriter, r *http.Request) {
 			}}})
 		}
 	}
+	if cut {
+		return
+	}
 	if step.usage != nil {
 		b, _ := json.Marshal(map[string]any{"choices": []map[string]any{}, "usage": step.usage})
 		fmt.Fprintf(w, "data: %s\n\n", b)
@@ -193,13 +210,24 @@ func (m *mockLLM) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
+	if step.cutAfter > 0 {
+		w.Header().Set("Content-Length", "1000000")
+	}
 	flusher, _ := w.(http.Flusher)
+	sent, cut := 0, false
 	send := func(event string, payload map[string]any) {
+		if cut {
+			return
+		}
 		payload["type"] = event
 		b, _ := json.Marshal(payload)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
 		if flusher != nil {
 			flusher.Flush()
+		}
+		sent++
+		if step.cutAfter > 0 && sent >= step.cutAfter {
+			cut = true
 		}
 	}
 
@@ -286,6 +314,9 @@ func (m *mockLLM) handleResponses(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	if cut {
+		return
+	}
 	usagePayload := map[string]any{"output": output, "usage": usageToResponses(step.usage)}
 	send("response.completed", map[string]any{"response": usagePayload})
 	fmt.Fprint(w, "data: [DONE]\n\n")

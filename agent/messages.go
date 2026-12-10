@@ -18,6 +18,7 @@ const (
 const (
 	MsgInterruptNotice = "[用户已中断本轮请求]"
 	MsgErrorNoticeFmt  = "[本轮因错误中止：%s]"
+	MsgErrorSaveFmt    = "%w（本轮未能落盘：%v）"
 	MsgInterruptedBare = "已中断"
 )
 

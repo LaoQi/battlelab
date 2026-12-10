@@ -399,8 +399,8 @@ func (a *Agent) ask(ctx context.Context, sink EventSink, rollback, producedFrom 
 	if err == nil {
 		return a.save()
 	}
-	kept := len(a.history) > producedFrom
 	if errors.Is(ctx.Err(), context.Canceled) {
+		kept := len(a.history) > producedFrom
 		if kept {
 			a.history = append(a.history, Message{Role: "user", Content: MsgInterruptNotice})
 			_ = a.save()
@@ -409,12 +409,10 @@ func (a *Agent) ask(ctx context.Context, sink EventSink, rollback, producedFrom 
 		}
 		return &InterruptError{Kept: kept}
 	}
-	if kept {
-		a.history = append(a.history, Message{Role: "user", Content: fmt.Sprintf(MsgErrorNoticeFmt, briefErr(err))})
-		_ = a.save()
-		return err
+	a.history = append(a.history, Message{Role: "user", Content: fmt.Sprintf(MsgErrorNoticeFmt, briefErr(err))})
+	if saveErr := a.save(); saveErr != nil {
+		return fmt.Errorf(MsgErrorSaveFmt, err, saveErr)
 	}
-	a.history = a.history[:rollback]
 	return err
 }
 
@@ -441,6 +439,10 @@ func (a *Agent) runTurn(ctx context.Context, sink EventSink) error {
 		}
 		sink.Emit(Event{Kind: EventResponse, Response: info})
 		if err != nil {
+			if resp != nil {
+				resp.TS = start.UnixMilli()
+				a.history = append(a.history, *resp)
+			}
 			return err
 		}
 		resp.TS = start.UnixMilli()

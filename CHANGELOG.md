@@ -1,3 +1,64 @@
+## 2026-12-10 feat(agent): 回合失败不再丢输入——半截内容与错误提示入 history 并落盘
+
+**起因**：网络中断时用户刚输入的那句话会从 `history` 与会话文件里整条消失。根因是回合收尾的
+`kept := len(a.history) > producedFrom` 只认「已进 history 的产出」，而流式内容直接 emit 到屏幕、
+不进 history——首轮请求在落任何 assistant 消息之前失败时，`ask` 走 `history[:rollback]` 把 user
+消息裁掉且不落盘。用户下一条消息必须自己复述，模型也不知道上一句被丢弃。2026-10-23 曾按「半截
+内容不进 history、靠重新提问恢复」实施并记为低频取舍；现按该记录约定的重启条件（真实使用中网络
+中断把输入整条丢掉）改为「半截入 history + 错误标注」。
+
+**改法**（落在库侧，两个前台零代码适配）：
+
+- `chatStream`/`responsesStream`：失败时不再 `return nil, err`，先把已累积的正文与思考结算成部分
+  `Message`（`partialChat`/`partialResponses`，无内容时返回 nil），再随错误返回。残缺 `tool_calls`
+  一律丢弃——没有对应 `tool` 消息的 `tool_calls` 会让下一次请求被上游拒绝。responses 侧把成功路径
+  的 reasoning 兜底抽成 `settleReasoning`，成功与中断共用。
+- `Client.Request`：只在停止重试的那条出口（`!ok || attempt > max || track.produced`）带出部分
+  消息；中途重试的作废尝试随局部变量丢弃，不会重复落盘。
+- `runTurn`：`err != nil` 且带出部分消息时追加进 history（`TS` 落盘），**不 save**；部分消息的
+  `Usage` 不计数（不完整）。
+- `ask`：错误分支不再回滚——无条件保留本轮 user 消息、追加 `[本轮因错误中止：…]` 后**一次** `save()`
+  （写入只发生在错误出口、不在流式期间：append-only 文件无法回滚被重试作废的尝试）。save 失败
+  并入返回错误（`MsgErrorSaveFmt`），不再静默。中断分支语义不变（有产出保留、无产出回滚）。
+
+**测试**：`mockStep` 增加 `cutAfter`（`Content-Length` 声明大于实际写入，制造真实 `unexpected EOF`，
+与 2026-10-23 的验证手法一致）。新增 `TestAskErrorNoOutputKeepsTurn`、
+`TestAskErrorKeepsPartialContent`、`TestAskErrorKeepsPartialReasoning`、
+`TestAskErrorPartialToolCallsDropped`、`TestAskErrorKeepsPartialContentResponses`、
+`TestRequestRetryDropsAbandonedAttempt`、`TestAskErrorSaveFailureVisible`；改写
+`TestAskErrorKeepsPreviousTurn`、`TestContinueErrorKeepsNotice`。
+
+**验证**：`go build/vet ./...`、`go test ./...`、`go test -race ./agent/`、`make cross` 全绿；
+端到端用本地假 SSE（发两块 content 后断连）跑真实 `tanya ask`：屏幕显示半截回答 +
+`错误: 读取流失败: unexpected EOF`，会话文件为 `system / user / assistant(半截) / user([本轮因错误中止…])`；
+502 连接期失败同样留下 `user` 消息与错误行。
+
+**文档**：`tanya/docs/design.md`《流中断》与《回合非正常结束》、`tanya/AGENTS.md` 的重试条目同步改为新口径。
+
+## 2026-12-09 docs: AGENTS/README 校正 + vbash 入门文档
+
+**起因**：`AGENTS.md` 与 `README.md` 停在若干旧口径上，且 vbash 只有语料/规划/能力/实施等专题文档，
+没有一篇回答「它是什么、怎么接、能力边界在哪」的入门介绍；README 的包表里也没有 `vbash`。
+
+**改法**：
+
+- `AGENTS.md`：按「只负责后续开发」重写口径——内部依赖方向改为 `tools → tools/types + ctty + vbash`、
+  `agent → tools/types`（原文 `agent` 零内部依赖、`tools → agent + ctty` 与代码不符）；`vbash` 不再标注
+  「实验特性」，改为「由调用方选择、库不设默认」；`ctty` 信号面去掉不存在的 `SIGQUIT`；结构补上
+  `ForceHandoff`/生命周期钩子；docs 索引补 `vbash-intro.md` 并注明迁移文档与 vbash 系列的归属时间。
+- `README.md`：按「介绍项目」重写——开头与架构图补 `vbash`，包表新增 `vbash` 行；修正 `agent` 的
+  「图像缩放/裁剪/EXIF」归属（在 `tools/image`）与 `tools` 的依赖边界；新增 vbash 简介与启用方式；
+  补钩子、`ForceHandoff`、vbash 终端路径；「作为库使用」补 `APIKey`、图像配置与 vbash 装配示例；
+  docs 索引补齐 18 篇并链接 `AGENTS.md`。
+- `docs/vbash-intro.md`（新）：定位、为什么需要、边界、启用方式（`shell` 取值 / 前台默认值 /
+  `Environ` / `interactive`）、架构与解析不变量、公开 API、能力概览、失败与安全机制、验证状态与基准、
+  文档导航。专题文档头部同步加「入门/导航」链接。
+- `docs/vbash-capability.md` §3.6：修正 interactive 借不到终端时的行为——vbash 路径退化为「不接真实
+  终端」，真实 shell 路径才报错；原句写成两条路都报错。
+- `docs/vbash-plan.md`：去掉 D9 与风险行里的「实验特性」旧标签，改成按 `shell` 取值启用/退回。
+
+**验证**：`go build ./... && go vet ./... && go test ./...` 全绿；README 的 18 个 docs 链接逐条检查存在。
+
 ## 2026-12-09 chore(shell): vbash 工具描述去掉「实验特性」与清单外的平台说明
 
 **起因**：描述开头的「实验特性」标注对读描述的一方没有信息量；清单外那句「进程替换在没有命名管道的

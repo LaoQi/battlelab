@@ -190,7 +190,7 @@ func (c *Client) Request(ctx context.Context, req LLMRequest, sink EventSink) (*
 		}
 		retryAfter, ok := retryableErr(err)
 		if !ok || attempt > max || track.produced {
-			return nil, err
+			return msg, err
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -373,7 +373,7 @@ func (c *Client) chatStream(ctx context.Context, req LLMRequest, sink EventSink)
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return partialChat(msg, reasoning.String(), start), err
 	}
 	endReason()
 	if reasoning.Len() > 0 {
@@ -401,4 +401,17 @@ func (c *Client) chatStream(ctx context.Context, req LLMRequest, sink EventSink)
 		}
 	}
 	return msg, nil
+}
+
+// partialChat 是流中断时的结算：只带出已经上屏的正文与思考，残缺的 tool_calls 一律丢弃
+// （没有对应 tool 消息的 tool_calls 会让下一次请求被上游拒绝）。无内容时返回 nil。
+func partialChat(msg *Message, reasoning string, start time.Time) *Message {
+	if reasoning != "" {
+		msg.ReasoningItems = append(msg.ReasoningItems, ReasoningItem{Content: reasoning})
+	}
+	if msg.Content == "" && len(msg.ReasoningItems) == 0 {
+		return nil
+	}
+	msg.Duration = time.Since(start)
+	return msg
 }

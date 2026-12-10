@@ -220,6 +220,19 @@ func (c *Client) responsesStream(ctx context.Context, req LLMRequest, sink Event
 			sink.Emit(Event{Kind: EventReasoningEnd})
 		}
 	}
+	// settleReasoning 把 delta 累积的思考补进 msg（终态已给 reasoning item 时以终态为准）。
+	// 成功与流中断共用：中断时这段思考已经上屏，不能丢。
+	settleReasoning := func() {
+		if len(msg.ReasoningItems) > 0 {
+			return
+		}
+		switch {
+		case reasonPlain.Len() > 0:
+			msg.ReasoningItems = append(msg.ReasoningItems, ReasoningItem{Content: reasonPlain.String()})
+		case reasonSummary.Len() > 0:
+			msg.ReasoningItems = append(msg.ReasoningItems, ReasoningItem{Content: reasonSummary.String()})
+		}
+	}
 
 	err := c.streamSSE(ctx, "/responses", responsesRequest{
 		Model:        c.cfg.Model,
@@ -306,27 +319,27 @@ func (c *Client) responsesStream(ctx context.Context, req LLMRequest, sink Event
 		return nil
 	})
 	if err != nil {
+		settleReasoning()
 		var he *httpError
 		if errors.As(err, &he) && he.Status == http.StatusNotFound {
-			return nil, fmt.Errorf(MsgAPIStatus+"（%s）", he.Status, he.Body, MsgRespHint404)
+			err = fmt.Errorf(MsgAPIStatus+"（%s）", he.Status, he.Body, MsgRespHint404)
 		}
-		return nil, err
+		return partialResponses(msg, err, start)
 	}
 	endReason()
-	// 兜底：终态没给 reasoning item（个别上游只发 delta 不发终态）时，用累积文本补一条，
-	// 否则这次思考既不上屏也没落盘。已有终态时以终态为准，不重复添加。两派 delta 混发
-	// 时取明文桶（比摘要完整），只有摘要桶非空才用摘要。
-	if len(msg.ReasoningItems) == 0 {
-		switch {
-		case reasonPlain.Len() > 0:
-			msg.ReasoningItems = append(msg.ReasoningItems, ReasoningItem{Content: reasonPlain.String()})
-		case reasonSummary.Len() > 0:
-			msg.ReasoningItems = append(msg.ReasoningItems, ReasoningItem{Content: reasonSummary.String()})
-		}
-	}
+	settleReasoning()
 	msg.Usage = usage
 	msg.Duration = time.Since(start)
 	return msg, nil
+}
+
+// partialResponses 与 partialChat 同口径：只带出已上屏的正文与思考；无内容时返回 nil。
+func partialResponses(msg *Message, err error, start time.Time) (*Message, error) {
+	if msg.Content == "" && len(msg.ReasoningItems) == 0 {
+		return nil, err
+	}
+	msg.Duration = time.Since(start)
+	return msg, err
 }
 
 func applyCompletedOutput(msg *Message, output *[]responsesOutputItem, hasDelta bool) {

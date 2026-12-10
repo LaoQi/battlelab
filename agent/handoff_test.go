@@ -165,15 +165,19 @@ func TestContinueAppendsWithoutUserMessage(t *testing.T) {
 	}
 }
 
-func TestContinueErrorRollsBack(t *testing.T) {
+func TestContinueErrorKeepsNotice(t *testing.T) {
 	m := newMockLLM(t, mockStep{status: 500})
 	a := newHandoffAgent(t, m)
 	a.history = []Message{{Role: "user", Content: "摘要"}}
 	if err := a.Continue(context.Background(), nil); err == nil {
 		t.Fatal("应返回错误")
 	}
-	if len(a.History()) != 1 {
-		t.Fatalf("无产出错误应回滚: %+v", a.History())
+	h := a.History()
+	if len(h) != 2 {
+		t.Fatalf("无产出错误也应留下错误提示: %+v", h)
+	}
+	if !strings.HasPrefix(h[1].Content, "[本轮因错误中止") {
+		t.Errorf("末条应为错误提示: %+v", h[1])
 	}
 }
 
