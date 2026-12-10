@@ -1,11 +1,12 @@
 # 虚拟 bash：语料分析与测试基准
 
-> 归属（2026-11-04）：本文与 `testdata/vbash-bench/` 一起引入。用途是给 `tools/shell` 的
-> 一个可能演进方向——**用自建虚拟 bash 替代外部 shell 进程**——提供事实依据与回归基准。
-> 相关文档：`shell-tool.md`（`run_shell` 现状与 `Console`/`Lease` 契约，类型定义在 `tools/types`）。
+> 归属（2026-11-04）：本文与 `testdata/vbash-bench/` 一起引入，用途是给「用自建虚拟 bash
+> 替代外部 shell 进程」这个方向提供事实依据与回归基准。
+> 入门介绍见 `docs/vbash-intro.md`；相关文档：`shell-tool.md`（`run_shell` 现状与
+> `Console`/`Lease` 契约，类型定义在 `tools/types`）。
 
-状态：分析完成，基准可用。解释器已实施（过程见 `docs/vbash-impl.md`，现行能力见 `docs/vbash-capability.md`）；
-本文保留为语料分析与基准依据，不含实现承诺。
+状态：分析完成，解释器已实施并接入 `tools/shell`（过程见 `docs/vbash-impl.md`，现行能力见
+`docs/vbash-capability.md`）；本文保留为语料分析与基准依据。
 
 ## 1 为什么需要这份分析
 

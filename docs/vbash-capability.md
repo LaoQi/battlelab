@@ -1,8 +1,8 @@
 # vbash 能力清单
 
 > 归属（2026-11-04）：本文面向**使用者**，回答「这个解释器现在能跑什么、跑不了什么、跑不了会怎样」。
-> 范围与决策见 `docs/vbash-plan.md`，实施偏差见 `docs/vbash-impl.md`，回归基准见 `docs/vbash-bench.md`。
-> 接入方式见 `docs/shell-tool.md` §17。
+> 入门与文档导航见 `docs/vbash-intro.md`；范围与决策见 `docs/vbash-plan.md`，实施偏差见
+> `docs/vbash-impl.md`，回归基准见 `docs/vbash-bench.md`，接入方式见 `docs/shell-tool.md` §17。
 
 ## 1 一句话定位
 
@@ -256,8 +256,9 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 - **内存形态的 stdio 由父进程桥接**：`< /dev/null` 的空读取器、heredoc 字符串、捕获 buffer 都不是
   fd，父进程建临时管道搬运——宿主协议只认 fd 编号（经 `/proc/<ppid>/fd/<n>` 打开）。
 - **`GPG_TTY`/`SSH_TTY` 指向借出的设备**：gpg、ssh 否则会去问 agent 要终端或读到一个已失效的旧值。
-- **借不到终端即报错**（`interactive 不支持（无法借出终端）`），既不回落系统 shell，也不静默降级成
-  无终端执行——后者会让 `sudo`/`ssh` 挂起或读空。
+- **借不到终端时不回落系统 shell**：vbash 路径退化为「不接真实终端」（输出只进工具结果，外部命令
+  仍由会话宿主持有虚拟 pty）；真实 shell 路径则报 `interactive 不支持（无法借出终端）`。两条路都不
+  静默改走系统 shell。
 - **`read` 不预读 fd 0**：解释器的 `read` 逐字节读，绝不套 `bufio`。否则 `read x; head -1` 会把
   后一条命令的输入吞进缓冲区；更糟的是 fd 0 被换成非 `*os.File` 后，`os/exec` 会改用管道拷贝，
   而终端不会 EOF，`read x; some-cmd` 当场双向卡死。

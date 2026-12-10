@@ -1,6 +1,7 @@
 # vbash-bench：虚拟 bash 回归基准
 
-> 归属（2026-11-04）：本文与 `testdata/vbash-bench/` 配套，依据见 `vbash.md`。
+> 归属（2026-11-04）：本文与 `testdata/vbash-bench/` 配套，依据见 `vbash.md`；
+> 入门与文档导航见 `docs/vbash-intro.md`。
 > 基准只依赖 `bash` 与 `python3`，**不参与 `go test`**，离线手动运行。
 
 ## 1 定位

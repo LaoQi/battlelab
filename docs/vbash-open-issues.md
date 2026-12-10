@@ -1,8 +1,8 @@
 # vbash 遗留问题清单
 
 > 归属（2026-11-05）：本文记录**接入调用方之前必须决策/修复**的问题。
-> 不替代既有文档：能力口径见 `docs/vbash-capability.md`，范围决策见 `docs/vbash-plan.md`，
-> 实施记录见 `docs/vbash-impl.md`。本文只收「已知但未闭合」的条目，修完一项删一项。
+> 入门与文档导航见 `docs/vbash-intro.md`。不替代既有文档：能力口径见 `docs/vbash-capability.md`，
+> 范围决策见 `docs/vbash-plan.md`，实施记录见 `docs/vbash-impl.md`。本文只收「已知但未闭合」的条目，修完一项删一项。
 >
 > 状态（2026-11-09）：**P0–P2 全部闭合**（§7 的 EPIPE 既有缺陷同轮修完）。上一轮由调用方（tanya 真实试用）实测暴露的 13 项缺陷
 > 已全部修完，见 §6；遗留项只剩 §4 的 P3 接线卫生与本文末尾的已知取舍。
