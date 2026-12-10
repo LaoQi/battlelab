@@ -28,6 +28,7 @@ type Agent struct {
 	lastHandoff  *Handoff
 	turning      bool
 	attachOps    AttachOps
+	controlKeys  []ControlKey
 	hooks        *hookSet
 }
 
@@ -43,6 +44,7 @@ type Options struct {
 	registered       []Tool
 	globalAgentsPath *string
 	attachOps        AttachOps
+	controlKeys      []ControlKey
 	hooks            []Hook
 }
 
@@ -66,6 +68,12 @@ func WithGlobalAgentsPath(path string) Option {
 	return func(o *Options) { o.globalAgentsPath = &path }
 }
 
+// WithControlKeys 追加 agent_custom 的额外键（装配期固定）：键的读写与写前闸门由宿主实现，
+// 本包只按契约转发；重名、缺 Read、可写却缺 Write 时 New 报错。
+func WithControlKeys(keys ...ControlKey) Option {
+	return func(o *Options) { o.controlKeys = append(o.controlKeys, keys...) }
+}
+
 // WithAttachOps 注入 attach 发现域能力（agent_custom 的 attach key）；
 // 不注入时该 key 报告能力不可用，agent 侧不感知 attach 实现。
 func WithAttachOps(ops AttachOps) Option {
@@ -84,6 +92,10 @@ func New(cfg *Config, opts ...Option) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	controlKeys, err := normalizeControlKeys(o.controlKeys)
+	if err != nil {
+		return nil, err
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -94,7 +106,8 @@ func New(cfg *Config, opts ...Option) (*Agent, error) {
 		globalPath = *o.globalAgentsPath
 	}
 	a := &Agent{cfg: cfg, workspace: cwd, home: home, basePrompt: o.systemPrompt,
-		registered: o.registered, globalAgents: globalPath, attachOps: o.attachOps, hooks: &hookSet{}}
+		registered: o.registered, globalAgents: globalPath, attachOps: o.attachOps,
+		controlKeys: controlKeys, hooks: &hookSet{}}
 	if err := a.loadWorkspace(cwd, o.noSave); err != nil {
 		return nil, err
 	}
@@ -115,7 +128,7 @@ func (a *Agent) loadWorkspace(dir string, noSave bool) error {
 	a.workspace = dir
 	a.prompt = newPromptBuilder(a.basePrompt, dir, a.globalAgents, a.home, readAgentsFile)
 	a.store = newSessionStore(sessionDir, archiveDir, dir, noSave)
-	a.tools = newToolRegistry(assembleTools(a.registered, a, a)...)
+	a.tools = newToolRegistry(assembleTools(a.registered, a, a, a.controlKeys...)...)
 	a.client = NewClient(a.cfg)
 	a.newSession()
 	a.store.refresh()

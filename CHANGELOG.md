@@ -1,3 +1,36 @@
+## 2026-12-11 feat(agent): `agent_custom` 支持宿主注入额外键与写前闸门
+
+**起因**：前台需要自己的运行期开关，首例是 tanya 的 plan 模式（只调研给方案、不做改动，退出需用户一行确认）。
+`agent_custom` 的键表此前封闭——只有内置 8 个 key，宿主想加一个键必须改库；而「改之前先问用户确认」属交互策略，
+更不该写进库。两件事都需要一条通用扩展点。
+
+**改法**：
+
+- `agent/control.go`：新增 `ControlKey{Name, Writable, Desc, Read, Guard, Write}`（`Read`/`Write`/`Guard`
+  都拿 `*Agent`，宿主可读历史与自有状态）与 `agent.WithControlKeys(keys ...ControlKey)`；`agent.New` 经
+  `normalizeControlKeys` 校验（名字空 / 与内置 key 重名 / 缺 `Read` / 可写却缺 `Write` 一律报错，
+  新增 `MsgControlKeyEmptyName`、`MsgControlKeyDupFmt`、`MsgControlKeyNoReadFmt`、`MsgControlKeyNoWriteFmt`）。
+  外部键追加在内置集之后，键表、enum 顺序、`keysLabel`/`writableLabel` 文案同步跟随。
+- **写前闸门**：`keySpec` 增加 `guard`，`Invoke` 的 `set` 路径顺序固定为
+  `可写校验 → value 非 nil → Guard(ctx, a, v) → Write`；`Guard` 返回 error 即终止，`Write` 不执行、状态不变，
+  错误文本经 `error: ` 前缀原样回给模型。`Invoke` 此前把 ctx 丢弃（`_ context.Context`），现改为真实传递——
+  闸门里可以阻塞等人工确认，回合中断/取消随 ctx 传播。
+- **schema 与 golden**：`Definition()` 改走 `t.params()`（`agentParamsWith(t.extra)`），`agentParams()`（无外部键）
+  仍是 `docs/agent-control-tool.md` §7 golden 与 `TestAgentToolParamsDocInSync` 的比对基准——§7 描述的是库作库用
+  （无外部键）时的形状，新增 §20 说明外部键合并与闸门契约。
+- `agentDesc` 去掉「切换模型后 prompt cache 不复用，需重新预热」（与 `docs/agent-control-tool.md` §4 的撤回
+  自相矛盾：跨模型不复用缓存是事实，但不构成对 `agent_custom` 的约束，写在工具描述里只会误导模型）；
+  首句改为「可控项」（键表已不限于模型与思考等级）。
+- `agentTool` 增 `host *Agent` 与 `extra []ControlKey`；`configTarget` 不是 `*Agent`（库被非 agent 宿主装配）时
+  外部键不注入——`Read`/`Write` 拿不到 `*Agent` 没有意义。`assembleTools` 增加变参 `keys ...ControlKey`，
+  `loadWorkspace` 把 `a.controlKeys` 传下去（`/switch` 换工作区后重新装配仍然带着外部键）。
+
+**测试**：新增 `agent/control_extra_test.go`（6 条，校验用例表驱动覆盖四类装配期报错）——外部键的 get/set 往返、闸门拒绝时 `Write` 不被调用、
+闸门拿到真实 ctx、可写/只读键在 enum 与文案里的合并顺序、`normalizeControlKeys` 的四类装配期报错、
+`agentParams()` 不受外部键影响；`control_test.go` 的 `TestAgentToolDescGolden` want 同步 `agentDesc` 改动。
+
+**验证**：`go build ./... && go vet ./... && go test ./...`、`make cross`（darwin/windows vet + 测试编译）全绿。
+
 ## 2026-12-10 feat(agent): 回合失败不再丢输入——半截内容与错误提示入 history 并落盘
 
 **起因**：网络中断时用户刚输入的那句话会从 `history` 与会话文件里整条消失。根因是回合收尾的

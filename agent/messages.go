@@ -122,6 +122,10 @@ const (
 	MsgControlAttachAbsent   = "attach 发现域不可用（本进程未启用运行实例发现域管理）"
 	MsgControlModelSpec      = "非空模型名"
 	MsgControlEffortSpec     = "minimal/low/medium/high/max/off，off 表示清空"
+	MsgControlKeyEmptyName   = "control key 名不能为空"
+	MsgControlKeyDupFmt      = "control key %q 与内置键或其它注入键重名"
+	MsgControlKeyNoReadFmt   = "control key %q 缺少 Read"
+	MsgControlKeyNoWriteFmt  = "control key %q 标记可写但缺少 Write"
 )
 
 var (

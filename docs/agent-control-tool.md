@@ -281,3 +281,36 @@ func (t *agentTool) Invoke(_ context.Context, argsJSON string) ToolResult {
 4. **只删可证明已死的**：判定与竞态缓解见 `docs/attach.md` §11。探得到的一律保留（含 `busy`、被 `^Z` 冻结、归档只读）。
 5. **磁盘副作用登记**：`prune attach` 是本工具**唯一的磁盘写入**（且只有删除，没有新增）。它不写配置文件、不碰会话文件与归档卷、不 kill 进程，故不违反 §2 的「只写内存」——那句话约束的是**配置态**，run 目录残渣是运行态垃圾。AGENTS.md 与 tanya 的 `docs/design.md` 已按此表述。
 6. **无缓存代价**（§18.5 更正）：enum/描述变更属版本更替，不构成设计约束。
+## 20. 外部键与写前闸门（2026-12-10）
+
+**动机**：前台有自己的运行期开关（首例：tanya 的 plan 模式——只调研给方案、不做改动，退出需用户一行确认）。这类开关的语义只属于前台，库不该为每一个在 §6 的内置 key 表里开洞，也不能把「要不要人工确认」这种交互策略写进库。故本节给出一条通用扩展点：**宿主注入键 + 可选写前闸门**，库只按契约转发、不感知任何具体语义。
+
+**契约**（`agent/control.go`）：
+
+```go
+type ControlKey struct {
+	Name     string                                    // 键名（内部小写去空白）
+	Writable bool                                      // 只读键填 false 即可，Write 可省
+	Desc     string                                    // 进 key 的 enum 描述与可写键取值说明
+	Read     func(a *Agent) string                     // 必填
+	Guard    func(ctx context.Context, a *Agent, v string) error // 可选，仅 Writable 生效
+	Write    func(a *Agent, v string) (string, error)  // Writable 时必填
+}
+```
+
+`agent.WithControlKeys(keys ...ControlKey)` 注入；`agent.New` 经 `normalizeControlKeys` 校验：名字空 / 与内置 key 重名 / 缺 `Read` / 可写却缺 `Write` 一律报错（`MsgControlKey*`），不存在运行期注册（与工具清单同一口径：装配期一次合成、运行期冻结）。
+
+**合并方式**：外部键追加在内置集之后，`keys()` 键表、`keyNames` 的 enum 顺序、`keysLabel`/`writableLabel` 的文案顺序都按「内置在前、外部按注入顺序在后」。
+
+**schema 与 golden 的口径**：`agentParams()` 仍只含内置集——§7 的 golden 与 `TestAgentToolParamsDocInSync` 比对的就是它，本节的扩展**不改动 §7**。实际进程的 schema 由 `agentParamsWith(extra)` 生成：`key` 的 enum 多出外部键，`key` 的描述末尾按注入顺序追加各键的 `Desc`，可写键列表随 `Writable` 增长。也就是说 §7 描述的是**库作库用（无外部键）时的形状**。
+
+**写前闸门**：`set` 的处理顺序固定为 `可写校验 → value 非 nil → Guard(ctx, a, v) → Write`。`Guard` 返回 error 即终止，`Write` 不执行、状态不变，错误文本经 `error: ` 前缀原样回给模型。要点：
+
+1. **`Guard` 收到真实调用 ctx**（回合 ctx，不是 `context.Background()`），所以它可以在里面对用户做一行确认；回合被中断 / 超时即随 ctx 传播。
+2. **闸门按值自行判定方向**：库不解释 `value` 语义。只拦一个方向的写法是「目标方向 return nil 放行，另一方向做确认」（tanya 的 plan 键即如此：开启不拦、关闭需确认）。
+3. **`Guard` 可以只依赖宿主状态**：`Read`/`Write`/`Guard` 都拿到 `*Agent`，宿主可读历史（如「本回合是否已问过」落在宿主自有状态里）。
+4. **不静默忽略**：宿主想拒绝某种取值就直接返回 error——`Invoke` 不会把闸门失败降级为成功文本（与 §5 的「只读 key 不得静默忽略」同原则）。
+
+**边界**：外部键不参与内置的 `agentWritableKeys`（该常量只用于无外部键时的默认文案）；`configTarget` 不是 `*Agent` 时（库被非 agent 的宿主装配）外部键不注入——`Read`/`Write` 拿不到 `*Agent` 就没有意义。
+
+**首个用例**：tanya 的 plan 模式，见 tanya 仓 `docs/plan-mode.md`（状态与历史一致性、确认链路、无交互输入时不装配）。

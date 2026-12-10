@@ -52,8 +52,8 @@ func NewTool(name, desc, params string, fn func(ctx context.Context, argsJSON st
 	return types.FuncTool{ToolName: name, ToolDesc: desc, ToolParams: params, Run: fn}
 }
 
-func assembleTools(registered []Tool, ctl configTarget, h handoffTarget) []Tool {
+func assembleTools(registered []Tool, ctl configTarget, h handoffTarget, keys ...ControlKey) []Tool {
 	out := make([]Tool, 0, len(registered)+2)
 	out = append(out, registered...)
-	return append(out, newNextTool(h), newAgentTool(ctl))
+	return append(out, newNextTool(h), newAgentTool(ctl, keys...))
 }
