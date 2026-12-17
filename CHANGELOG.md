@@ -1,3 +1,16 @@
+## 2026-12-17 refactor(agent): `agent_custom` 清理 action 与 `AttachOps` 由 `prune` 改名 `clear`（破坏性）
+
+**起因**：清理陈旧残渣的关键字此前叫 `prune`，与 tanya 侧 `AttachOps.Prune`/`cli.Prune`/`pruneAttach` 等命名一起收口为 `clear`，让对外关键字与内部函数名一致（用户拍板：CLI 标志一并改，内部函数名跟着改）。
+
+**改动**：
+
+- `agent/control.go`：公开接口 `AttachOps.Prune()` → `Clear()`（**破坏性**，调用方须同步）；`keySpec.prune` → `clear`、`agentTool.pruneAttach` → `clearAttach`；`Invoke` 的 action 集合改为 `get/set/clear`（旧 `prune` 不再识别，返回 `未知 action %q（可选: get/set/clear）`，不保留别名）；`action` enum schema 与 `msgControlReadOnlyKeys` 的 `action=clear` 同步。
+- `agent/messages.go`：`MsgControlBadAction` 可选列表改 `get/set/clear`；`MsgControlPruneKey`/`MsgControlPruneValue` 改名 `MsgControlClearKey`/`MsgControlClearValue`，文案改为 `clear 只适用于 key=attach…`、`clear 不需要 value…`。
+- 测试：golden schema 两行与 `control_attach_test.go`（参数 JSON、错误断言、未知 action 列表）全量改 `clear`。
+- 文档：`docs/agent-control-tool.md` 正文与 schema golden 片段改 `clear`；§19 加历史注（2026-10-21 原名 `prune`，2026-12-17 改名 `clear`）。
+
+**验证**：`go build ./...`、`go vet ./...`、`go test ./...`、`go test -race ./agent/`、`make cross` 全绿；`go list -deps ./agent | grep tanya` 为空。
+
 ## 2026-12-11 feat(agent): `agent_custom` 支持宿主注入额外键与写前闸门
 
 **起因**：前台需要自己的运行期开关，首例是 tanya 的 plan 模式（只调研给方案、不做改动，退出需用户一行确认）。

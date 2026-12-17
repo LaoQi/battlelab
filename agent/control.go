@@ -101,13 +101,13 @@ type keySpec struct {
 	read     func() string
 	guard    func(ctx context.Context, v string) error
 	write    func(v string) (string, error)
-	prune    func() (string, error)
+	clear    func() (string, error)
 }
 
-// AttachOps 由宿主注入 attach 发现域能力（本包不感知 attach）：List/Prune 返回现成文本。
+// AttachOps 由宿主注入 attach 发现域能力（本包不感知 attach）：List/Clear 返回现成文本。
 type AttachOps interface {
 	List() (string, error)
-	Prune() (string, error)
+	Clear() (string, error)
 }
 
 // ControlKey 是宿主经 WithControlKeys 追加到 agent_custom 的额外键：本包不感知其业务，
@@ -163,7 +163,7 @@ func (t *agentTool) keys() map[string]keySpec {
 		"stat":        {read: t.readStat},
 		"sessions":    {read: t.readSessions},
 		"config_path": {read: t.readConfigPath},
-		"attach":      {read: t.readAttach, prune: t.pruneAttach},
+		"attach":      {read: t.readAttach, clear: t.clearAttach},
 	}
 	for _, k := range t.extra {
 		k := k
@@ -188,7 +188,7 @@ func (t *agentTool) Invoke(ctx context.Context, argsJSON string) ToolResult {
 		return ToolResult{Text: fmt.Sprintf(types.MsgParseArgs, err)}
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
-	if action != "get" && action != "set" && action != "prune" {
+	if action != "get" && action != "set" && action != "clear" {
 		return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlBadAction, args.Action)}
 	}
 	key := strings.ToLower(strings.TrimSpace(args.Key))
@@ -202,14 +202,14 @@ func (t *agentTool) Invoke(ctx context.Context, argsJSON string) ToolResult {
 	if action == "get" {
 		return ToolResult{Text: spec.read()}
 	}
-	if action == "prune" {
-		if spec.prune == nil {
-			return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlPruneKey, key)}
+	if action == "clear" {
+		if spec.clear == nil {
+			return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlClearKey, key)}
 		}
 		if args.Value != nil && strings.TrimSpace(*args.Value) != "" {
-			return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlPruneValue, key)}
+			return ToolResult{Text: fmt.Sprintf(types.MsgErrPrefix+MsgControlClearValue, key)}
 		}
-		out, err := spec.prune()
+		out, err := spec.clear()
 		if err != nil {
 			return ToolResult{Text: types.MsgErrPrefix + err.Error()}
 		}
@@ -260,12 +260,12 @@ func (t *agentTool) readAttach() string {
 	return out
 }
 
-func (t *agentTool) pruneAttach() (string, error) {
+func (t *agentTool) clearAttach() (string, error) {
 	ops := t.target.AttachOps()
 	if ops == nil {
 		return "", fmt.Errorf("%s", MsgControlAttachAbsent)
 	}
-	return ops.Prune()
+	return ops.Clear()
 }
 
 func (t *agentTool) readConfigPath() string {
@@ -344,7 +344,7 @@ func effortLabel(v string) string {
 	return v
 }
 
-const msgControlReadOnlyKeys = "只读键 models（服务端可用模型）、usage（上下文与缓存）、stat（会话统计）、sessions（会话列表与文件路径，jsonl 每行一条消息）、config_path（生效配置文件绝对路径，可用 run_shell 读取或修改，改动需重启生效）、attach（当前工作区的运行实例列表，可用 action=prune 清理其中的陈旧残渣）"
+const msgControlReadOnlyKeys = "只读键 models（服务端可用模型）、usage（上下文与缓存）、stat（会话统计）、sessions（会话列表与文件路径，jsonl 每行一条消息）、config_path（生效配置文件绝对路径，可用 run_shell 读取或修改，改动需重启生效）、attach（当前工作区的运行实例列表，可用 action=clear 清理其中的陈旧残渣）"
 
 func agentParams() string { return agentParamsWith(nil) }
 
@@ -357,7 +357,7 @@ func agentParamsWith(extra []ControlKey) string {
 		desc += "；" + k.Desc
 	}
 	return fmt.Sprintf(`{"type":"object","properties":{`+
-		`"action":{"type":"string","enum":["get","set","prune"],"description":"get 读取 key 的当前值；set 写入可写 key（需同时给 value）；prune 只适用于 key=attach，清理该 key 对应的陈旧残渣"},`+
+		`"action":{"type":"string","enum":["get","set","clear"],"description":"get 读取 key 的当前值；set 写入可写 key（需同时给 value）；clear 只适用于 key=attach，清理该 key 对应的陈旧残渣"},`+
 		`"key":{"type":"string","enum":%s,"description":%s},`+
 		`"value":{"type":"string","description":"set 的新值（get 时忽略）。reasoning_effort 取 minimal/low/medium/high/max/off，off 表示清空该字段"}},`+
 		`"required":["action","key"]}`, keys, jsonString(desc))

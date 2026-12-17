@@ -17,7 +17,7 @@ func TestAgentToolAttachGet(t *testing.T) {
 
 func TestAgentToolAttachNotInjected(t *testing.T) {
 	st := &stubConfigTarget{}
-	for _, args := range []string{`{"action":"get","key":"attach"}`, `{"action":"prune","key":"attach"}`} {
+	for _, args := range []string{`{"action":"get","key":"attach"}`, `{"action":"clear","key":"attach"}`} {
 		got := invokeAgentTool(t, st, args)
 		if !strings.HasPrefix(got, types.MsgErrPrefix) || !strings.Contains(got, MsgControlAttachAbsent) {
 			t.Errorf("%s 未注入应报能力不可用: %q", args, got)
@@ -25,56 +25,56 @@ func TestAgentToolAttachNotInjected(t *testing.T) {
 	}
 }
 
-func TestAgentToolPruneAttach(t *testing.T) {
-	ops := &stubAttachOps{prune: "清理 1 项；保留 0 项\n"}
+func TestAgentToolClearAttach(t *testing.T) {
+	ops := &stubAttachOps{clear: "清理 1 项；保留 0 项\n"}
 	st := &stubConfigTarget{ops: ops}
-	got := invokeAgentTool(t, st, `{"action":"prune","key":"attach"}`)
-	if got != ops.prune {
-		t.Errorf("prune attach = %q, 期望 %q", got, ops.prune)
+	got := invokeAgentTool(t, st, `{"action":"clear","key":"attach"}`)
+	if got != ops.clear {
+		t.Errorf("clear attach = %q, 期望 %q", got, ops.clear)
 	}
 	if ops.np != 1 {
-		t.Errorf("应调用 Prune 一次, got %d", ops.np)
+		t.Errorf("应调用 Clear 一次, got %d", ops.np)
 	}
 }
 
-func TestAgentToolPruneRejectsOtherKeys(t *testing.T) {
+func TestAgentToolClearRejectsOtherKeys(t *testing.T) {
 	st := &stubConfigTarget{model: "m", ops: &stubAttachOps{}}
 	for _, key := range []string{"model", "reasoning_effort", "usage", "sessions", "config_path"} {
-		got := invokeAgentTool(t, st, `{"action":"prune","key":"`+key+`"}`)
+		got := invokeAgentTool(t, st, `{"action":"clear","key":"`+key+`"}`)
 		if !strings.HasPrefix(got, types.MsgErrPrefix) || !strings.Contains(got, "只适用于 key=attach") {
-			t.Errorf("prune %s 应被拒绝: %q", key, got)
+			t.Errorf("clear %s 应被拒绝: %q", key, got)
 		}
 	}
 	if st.model != "m" {
-		t.Errorf("被拒绝的 prune 不得改动状态: %q", st.model)
+		t.Errorf("被拒绝的 clear 不得改动状态: %q", st.model)
 	}
 }
 
-func TestAgentToolPruneRejectsValue(t *testing.T) {
+func TestAgentToolClearRejectsValue(t *testing.T) {
 	ops := &stubAttachOps{}
 	st := &stubConfigTarget{ops: ops}
-	got := invokeAgentTool(t, st, `{"action":"prune","key":"attach","value":"yes"}`)
+	got := invokeAgentTool(t, st, `{"action":"clear","key":"attach","value":"yes"}`)
 	if !strings.Contains(got, "不需要 value") {
-		t.Errorf("prune 带 value 应被拒绝: %q", got)
+		t.Errorf("clear 带 value 应被拒绝: %q", got)
 	}
 	if ops.np != 0 {
 		t.Errorf("被拒绝时不得执行清理: %d", ops.np)
 	}
 }
 
-func TestAgentToolPruneErrorTransparent(t *testing.T) {
+func TestAgentToolClearErrorTransparent(t *testing.T) {
 	st := &stubConfigTarget{ops: &stubAttachOps{err: errors.New("磁盘只读")}}
-	got := invokeAgentTool(t, st, `{"action":"prune","key":"attach"}`)
+	got := invokeAgentTool(t, st, `{"action":"clear","key":"attach"}`)
 	if !strings.HasPrefix(got, types.MsgErrPrefix) || !strings.Contains(got, "磁盘只读") {
 		t.Errorf("错误应原样透传: %q", got)
 	}
 }
 
-func TestAgentToolBadActionLabelIncludesPrune(t *testing.T) {
+func TestAgentToolBadActionLabelIncludesClear(t *testing.T) {
 	st := &stubConfigTarget{}
 	got := invokeAgentTool(t, st, `{"action":"purge","key":"attach"}`)
-	if !strings.Contains(got, "get/set/prune") {
-		t.Errorf("未知 action 应列出 prune: %q", got)
+	if !strings.Contains(got, "get/set/clear") {
+		t.Errorf("未知 action 应列出 clear: %q", got)
 	}
 }
 

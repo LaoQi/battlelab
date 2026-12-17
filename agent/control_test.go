@@ -23,13 +23,13 @@ type stubConfigTarget struct {
 
 type stubAttachOps struct {
 	list  string
-	prune string
+	clear string
 	err   error
 	np    int
 }
 
 func (s *stubAttachOps) List() (string, error)  { return s.list, s.err }
-func (s *stubAttachOps) Prune() (string, error) { s.np++; return s.prune, s.err }
+func (s *stubAttachOps) Clear() (string, error) { s.np++; return s.clear, s.err }
 
 func (s *stubConfigTarget) Model() string                        { return s.model }
 func (s *stubConfigTarget) SetModel(m string) error              { s.model = m; return nil }
@@ -102,8 +102,8 @@ func TestAgentToolDescGolden(t *testing.T) {
 
 func TestAgentToolParamsGolden(t *testing.T) {
 	want := `{"type":"object","properties":{` +
-		`"action":{"type":"string","enum":["get","set","prune"],"description":"get 读取 key 的当前值；set 写入可写 key（需同时给 value）；prune 只适用于 key=attach，清理该 key 对应的陈旧残渣"},` +
-		`"key":{"type":"string","enum":["model","reasoning_effort","models","usage","stat","sessions","config_path","attach"],"description":"可写键 model、reasoning_effort；只读键 models（服务端可用模型）、usage（上下文与缓存）、stat（会话统计）、sessions（会话列表与文件路径，jsonl 每行一条消息）、config_path（生效配置文件绝对路径，可用 run_shell 读取或修改，改动需重启生效）、attach（当前工作区的运行实例列表，可用 action=prune 清理其中的陈旧残渣）"},` +
+		`"action":{"type":"string","enum":["get","set","clear"],"description":"get 读取 key 的当前值；set 写入可写 key（需同时给 value）；clear 只适用于 key=attach，清理该 key 对应的陈旧残渣"},` +
+		`"key":{"type":"string","enum":["model","reasoning_effort","models","usage","stat","sessions","config_path","attach"],"description":"可写键 model、reasoning_effort；只读键 models（服务端可用模型）、usage（上下文与缓存）、stat（会话统计）、sessions（会话列表与文件路径，jsonl 每行一条消息）、config_path（生效配置文件绝对路径，可用 run_shell 读取或修改，改动需重启生效）、attach（当前工作区的运行实例列表，可用 action=clear 清理其中的陈旧残渣）"},` +
 		`"value":{"type":"string","description":"set 的新值（get 时忽略）。reasoning_effort 取 minimal/low/medium/high/max/off，off 表示清空该字段"}},` +
 		`"required":["action","key"]}`
 	got := string(newAgentTool(&stubConfigTarget{}).Definition().Function.Parameters)
