@@ -1,14 +1,10 @@
 package vbash
 
-func (r *Runner) checkErrExit() error {
-	if !r.ErrExit || r.condDepth > 0 || r.exemptErrExit {
-		return nil
+func (r *Runner) checkErrExit(code int, err error) (int, error) {
+	if err == nil && code != 0 && r.ErrExit && r.condDepth == 0 {
+		err = ExitRequest{Code: code}
 	}
-	code := r.Env.Status()
-	if code == 0 {
-		return nil
-	}
-	return ExitRequest{Code: code}
+	return code, err
 }
 
 func (r *Runner) inCondition(fn func() (int, error)) (int, error) {

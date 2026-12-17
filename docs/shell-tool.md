@@ -224,24 +224,23 @@ client := NewClient(cfg, ToolDefs(tool.profile))   // 工具清单随 client 定
 | `tools/shell.Config` | `Environ` | 解析为内置解释器时**必填**（`func() []string`）：`vbash` 是纯库不读 `os.Environ`，外部命令的环境由此注入；缺失在 `New` 期报错 |
 | 判断入口 | `shell.IsBuiltin(name)` | 供调用方判断某个配置值是否指向内置解释器（大小写与首尾空白不敏感），如决定是否接线进程围栏 |
 | 宿主 shell | — | 与宿主实际装了什么无关：`pwsh`/`cmd` 宿主的 Windows 上写 `shell: vbash` 同样生效（跨平台归一正是目标），命令仍按 bash 写法；描述走 `describeVbash` |
-| 旁路执行 | `shell.Resolve("vbash")` + `Invocation.Run` | `Invocation` 增 `Builtin`：内置解释器时 `Argv` 为空、不查 `PATH`；`Run(ctx, script, RunOptions)` 按 `Builtin` 分派（解释器 / 真实 shell `argv + script`），平台组杀与 `WaitDelay` 都在库内，调用方不必自己抄一遍 vbash 配置 |
-| 行为 | `interactive: true` | 普通与 `interactive` 同一条执行路径：外部命令一律交**独立会话宿主**承载（宿主自建虚拟 pty、是它的会话首进程，见下）；`interactive` 只影响呈现——借 `LendFull` 把虚拟 tty 经双向泵接到真实终端。宿主自举失败即报错；借不到终端时 `interactive` 退化为不接终端执行（输出只进工具结果），都不回落系统 shell |
+| 旁路执行 | `shell.Resolve("vbash")` + `Invocation.Run` | `Invocation` 增 `Builtin`：内置解释器时 `Argv` 为空、不查 `PATH`；`Run(ctx, script, RunOptions)` 按 `Builtin` 分派（解释器 / 真实 shell `argv + script`），真实 shell 的平台组杀与 `WaitDelay` 由库配置；`vbash` 保留解析与执行错误，正常执行但状态非零时返回实现 `ExitCode() int` 的错误 |
+| 行为 | `interactive: true` | 普通与 `interactive` 同一条执行路径：前台外部命令交**独立会话宿主**承载，后台走调用方本地启动路径（见 §17.1–17.2）；`interactive` 只影响呈现——借 `LendFull` 把虚拟 tty 经双向泵接到真实终端。宿主自举失败即报错；借不到终端时 `interactive` 退化为不接终端执行（输出只进工具结果），都不回落系统 shell |
 | 行为 | 失败语义 | 不支持的构造/语法错误**直接报错，不回落宿主 shell**（`docs/vbash-plan.md` D9） |
 | 行为 | 描述 | 开启时 `toolDesc()` 前置一句「命令由内置 bash 解释器执行（不支持的构造直接报错、不回落系统 shell）」**并列出不支持的构造**（`case`/`[[ ]]`/`(( ))`/数组/函数内改全局变量/`select`/`coproc`），给出替代写法——不列清单模型只能靠报错试错。清单以 `docs/vbash-capability.md` §3.2 为准，由 `MsgVbashDescFmt` + `MsgVbashUnsupported` 拼装，与本行同批更新：误列已支持的构造会让模型无谓回避（进程替换、`${V:off:len}`、算术 `n++` 与 `**`、`set -o pipefail` 曾被误列）；**清单按平台生成**——平台不支持的构造直接进清单（无命名管道的 Windows 追加 `MsgVbashUnsupportedWindows` = 进程替换），清单外不再另写平台说明 |
 
 实现要点：
 
 - 复用既有结果管道：`streamCapture` 截断/`waitBounded` 放弃等待/`Result` 字段语义与 `runForeground` 一致；
-  `streamCapture.finish()` 加 `sealed` 标记后幂等，超时放弃后的迟到写入不再改动结果
+  `streamCapture.finish()` 封存后幂等，超时放弃或后台跨轮执行时的迟到写入不再改动结果
 - 超时与中断：`waitBounded` 包住 `vbash.RunScript`，解释器内部在 `runList` 每项前检查 `Ctx`，
-  纯内建死循环也能在截止时间退出；外部命令由 `exec.CommandContext` + 注入的 `CancelCmd` 组杀
-- 进程组/树杀策略留在本包：`vbash.Config.ConfigureCmd`/`CancelCmd` 由 `New` 侧注入
-  `platform.ConfigureGroup`/`platform.KillGroup`，因此 Windows 的 `taskkill /T /F` 自动生效，
-  `vbash` 自身不预设平台策略
+  纯内建死循环也能在截止时间退出；前台外部命令由会话宿主按组取消，已启动的后台作业不随轮次取消
+- `vbash.Config.CancelCmd` 由工具注入平台组杀逻辑；工具的后台分支由解释器按平台建独立进程组。
+  会话宿主的取消与分组另走宿主协议
 - 错误分流：`SyntaxError` 由解释器按 bash 文案写进 stderr（不再重复进 `Err`）；
   `ExitRequest` 是控制流信号；只有 `UnsupportedError` 与内部错误进 `Result.Err`
-- 内置解释器只有一条执行路径（`runVbash`，普通与 interactive 同路）：外部命令一律经
-  `vbash.Config.Handler` 交会话宿主；interactive 借 `LendFull` 接 `ttyRelay` 双向泵，非
+- 内置解释器的普通与 interactive 调用都走 `runVbash`：前台外部命令经
+  `vbash.Config.Handler` 交会话宿主，后台命令走 §17.2；interactive 借 `LendFull` 接 `ttyRelay` 双向泵，非
   interactive 借 `LendStdin` 只为终端锚点（归还时复位内建重定向写真实终端留下的模式污染；
   两种租约不得并用——console 的 lend 记账是状态位）。真实 shell 仍走 `runFull`，
   **借不到终端即报错**，都不回落
@@ -257,7 +256,7 @@ client := NewClient(cfg, ToolDefs(tool.profile))   // 工具清单随 client 定
 `Permission denied`）；而「子进程 stdin 是否正好是借出的 slave」这个授终端判据，又把
 `sudo ... < /dev/null`、`cmd | sudo ...` 这类显式重定向 stdin 的前台命令误判成后台。
 
-现按真实 bash 的模型改：**会话只建立一次，每个作业（一条管道）一个进程组**。宿主也不再
+现按真实 bash 的模型改：**每轮只建立一次会话，每个前台作业（一条管道）一个进程组**。宿主也不再
 消费调用方借出的 pts——它自建一台虚拟 pty 并成为该 pty 的会话首进程（**但不是前台组**，
 见下）；父子进程间只走宿主的 stdin/stdout（9 字节帧头 `type+jobID+len`、8 种帧型，jobID
 多路复用并发命令），不依赖 socketpair、`ExtraFiles` 或 `/proc/<ppid>/fd`——这三样在
@@ -283,7 +282,7 @@ bash 自己不在组里）。此前每条命令各自建组、各自 `tcsetpgrp`
 |---|---|---|
 | 调用方进程 | tanya（入口调 `shell.RunSessionHostIfRequested()`） | 起 stdio 直连的宿主进程；跑解释器；interactive 时借 `LendFull` 接 `ttyRelay` 双向泵 |
 | 会话宿主 | 同一可执行文件自举（`BecomeSessionLeader`） | 自建虚拟 pty、是它的会话首进程；按作业建进程组并把作业组设为前台组、stdio 按帧搬运 |
-| 解释器 | 调用方进程内（`vbash.RunScript`） | 只做语法与内建，外部命令经 `vbash.Config.Handler` 交给宿主 |
+| 解释器 | 调用方进程内（`vbash.RunScript`） | 执行语法与内建；前台外部命令经 `vbash.Config.Handler` 交给宿主 |
 
 要点：
 
@@ -310,17 +309,12 @@ bash 自己不在组里）。此前每条命令各自建组、各自 `tcsetpgrp`
 - **取消走宿主**：命令跑在宿主里，父进程没有它的 `*exec.Cmd`，`CancelCmd` 那条路走不通；
   宿主启动后先回报 pgid，父进程超时/中断时按组 `SIGCONT`+`SIGKILL`（先 CONT 唤醒可能被
   `SIGTTIN`/`SIGTTOU` 停住的组）。
-- **前台标记来自解释器**：只有解释器知道这条命令是不是 `&` 起的作业（`reqPayload.front`）。
-  前台作业的**作业组**被设为虚拟 tty 的前台组，`cmd < /dev/null`、`a | cmd` 照样拿得到
-  `/dev/tty`，管道**任意段**（含非末段）的交互程序都是合法前台读。
+- **前台标记不从 stdin 推断**：`runVbash` 只把前台外部命令发给宿主（`reqPayload.front`）。
+  `cmd < /dev/null`、`a | cmd` 照样拿得到虚拟 `/dev/tty`；前台管道任意段都能合法读终端。
 - **`ctty` 会话原语**：`BecomeSessionLeader`/`SetForeground`/`IgnoreTTOU`/`DefaultTTIN`。
   宿主 `setsid` 后必须 `IgnoreTTOU`，否则自己做 `tcsetpgrp` 会被停住；`SIGTTIN` 则必须
   **恢复默认**——沿 exec 继承来的 `SIG_IGN` 会让后台组读终端立刻 `EIO` 而不是排队等前台
   （`signal.Reset` 清不掉继承来的 `SIG_IGN`，`DefaultTTIN` 走 `Notify`+`Stop` 实测有效）。
-- **后台作业仍能打开 `/dev/tty`**（与真实 bash 一致）：差别的表现是读终端会被 `SIGTTIN` 停住，
-  而不是打不开。`TestVbashHostBackgroundNotForeground` 与 `TestVbashHostBackgroundReadStops`
-  锁的就是这条。注意**简单命令的 `&`**（`vbash` 的 `startAsync`）由调用方进程直接起、不经宿主，
-  继承的是调用方的信号处置；只有后台管道 / 复合命令 / 函数 / 内建才走宿主这条路。
 - **interactive 的呈现**：`ttyRelay` 把真实终端按键泵进虚拟 tty、虚拟 tty 输出经 `onTTY` 上屏
   并同时进工具结果；中间的桥 pty 被 `relayPipeMode` 设为哑管道（关 `ECHO`/`ECHONL`/`ICANON`/
   `ISIG`/`OPOST`），回显与行编辑职责完全交给虚拟 tty——`sudo`/`ssh` 关掉的回显端到端生效，
@@ -328,6 +322,21 @@ bash 自己不在组里）。此前每条命令各自建组、各自 `tcsetpgrp`
   `ttyrelay_posix.go`）。
 - **全屏程序不在支持范围**：虚拟 tty 的尺寸恒为 0×0（协议无 winsize 帧、无 SIGWINCH 转发），
   `top`/`vim` 这类全屏交互程序不获支持；行式应答（sudo/ssh/gpg/read）才是 interactive 的目标场景。
+
+#### 17.2 后台执行与轮次边界
+
+`runVbash` 设置 `vbash.Config.BackgroundLocal`：简单命令、复合命令、函数及管道的后台外部进程都从调用方直接启动，
+不进入本轮宿主。POSIX 上每个本地外部进程有独立进程组（后台管道各外部段并不合成一个进程组），仍在调用方会话中；
+若调用方有真实控制终端，`/dev/tty` 可能指向它，而不是本轮虚拟 tty。Windows 使用独立进程组，无 POSIX 式虚拟 tty。
+
+默认 stdin 以及继承的默认输入 fd 别名都替换为空读端；显式重定向和管道输入保留。继承已在前台启动的进程替换端点时，
+不会迁移其内层进程。后台输出在本轮结果封存后不再追加；需要完整结果时在同轮使用 `wait`。后台进程可跨轮运行，
+由调用方围栏管理（平台边界、`$!` 和 `wait` 语义见 `docs/vbash-capability.md` §4）。
+
+直接使用 `vbash` 库时，`BackgroundLocal` 零值保留由 `Handler` 接管复合后台分支的行为；简单后台外部命令仍走本地路径，
+以取得实际 PID。开启该选项可让全部后台外部命令走本地路径。
+
+### 18. 调用方接线
 
 前台接入（`tools.ShellRuntime` + `tools.Standard`）：
 
@@ -348,9 +357,9 @@ list, err := tools.Standard(rt.Config(), tools.ImageConfig{})
 ```
 
 用例见 `tools/shell/vbash_test.go` 与 `tools/tools_test.go`（经 `ShellOverride` 能开启、
-缺 `Environ` 装配期报错、未指定时不走解释器）；解释器侧语义与基准见 `docs/vbash-impl.md` 的 S8 节。
+缺 `Environ` 装配期报错、未指定时不走解释器）；解释器侧语义见 `docs/vbash-capability.md`，接入与执行层变更见 `docs/vbash-impl.md` S8、S13。
 
-**宿主自举是调用方的硬接线**（2026-11-10 起）：`interactive` 的外部命令由「当前可执行文件」自举的
+**宿主自举是调用方的硬接线**（2026-11-10 起）：`runVbash` 的前台外部命令（普通与 interactive）由「当前可执行文件」自举的
 会话宿主承载，因此调用方二进制必须在入口第一步调用 `shell.RunSessionHostIfRequested()`——
 被自举时它直接进入宿主循环、不返回：
 
@@ -361,7 +370,7 @@ func main() {
 }
 ```
 
-漏接的症状是**所有外部命令**失败（`无法借出终端`）——普通与 interactive 的外部命令都由宿主
-承载，只有解释器内建（`echo`/`printf` 等）不受影响；宿主侧有 2s 就绪超时，不会静默挂死。
+宿主在每轮 `runVbash` 开始时创建，因此漏接会让整次工具调用在执行脚本前报 `无法借出终端`；宿主侧有 2s 就绪超时。
+不使用工具的直接 `vbash` 调用与 `Invocation.Run` 旁路无需该宿主。
 测试二进制漏接则更糟：`os.Executable()` 自举的是它自己，子进程会去**再跑一遍测试**而不是进
 宿主循环，表现为递归自举 + 握手超时（`tools/shell` 上曾表现为 600s panic 超时）。

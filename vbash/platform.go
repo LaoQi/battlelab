@@ -39,7 +39,7 @@ type platformOps struct {
 	SignalNumber     func(*exec.ExitError) int
 	SignalName       func(int) string
 	DeliverSignal    func(pid, sig int) bool
-	SetProcessGroup  func(*exec.Cmd)
+	SetProcessGroup  func(*exec.Cmd, bool)
 	KillProcessGroup func(pid int, sig int) error
 	CanReap          bool
 	// Mkfifo 创建命名管道（FIFO，权限 mode）。nil 表示该平台**不支持进程替换**：
@@ -114,7 +114,7 @@ func fillPlatform(p platformOps) platformOps {
 		p.SignalName = func(int) string { return "Terminated" }
 	}
 	if p.SetProcessGroup == nil {
-		p.SetProcessGroup = func(*exec.Cmd) {}
+		p.SetProcessGroup = func(*exec.Cmd, bool) {}
 	}
 	if p.KillProcessGroup == nil {
 		p.KillProcessGroup = func(int, int) error { return os.ErrProcessDone }

@@ -1,3 +1,12 @@
+## 2026-12-18 fix(vbash): 统一执行作用域、fd 与后台生命周期
+
+- 管道、子 shell、命令替换和后台分支使用各自的有效 IO；`exit` 只结束当前作用域。`pipefail` 取最右非零段，`errexit` 按条件上下文判定，命令替换默认关闭它。
+- fd 别名与子级共享文件所有权，最后一个引用释放时关文件；`exec` 持久重定向整组成功才更新 fd 表。进程替换随持有它的文件端点收尾。
+- `run_shell` 前台外部命令继续走本轮会话宿主，后台从调用方直接启动，不占本轮虚拟 tty，可跨轮存活；显式输入保留。取消 `wait` 不杀作业或消费尚未等到的状态。
+- 空复合条件、体及分组在解析期报错（退出码 2、脚本零执行）；旁路 `Invocation.Run` 保留原错误，脚本非零状态可通过 `ExitCode()` 读取。`vbash-self` 和 `vbash-self-detail` 传播回放失败。
+
+**验证**：Linux 构建、全量测试、相关包竞态、vet 及 macOS/Windows 交叉检查通过；隔离环境中 Bash、vbash 各通过 362 个已有 golden 的用例，未重录 golden。详见 `docs/vbash-impl.md` S13。
+
 ## 2026-12-17 refactor(agent): `agent_custom` 清理 action 与 `AttachOps` 由 `prune` 改名 `clear`（破坏性）
 
 **起因**：清理陈旧残渣的关键字此前叫 `prune`，与 tanya 侧 `AttachOps.Prune`/`cli.Prune`/`pruneAttach` 等命名一起收口为 `clear`，让对外关键字与内部函数名一致（用户拍板：CLI 标志一并改，内部函数名跟着改）。

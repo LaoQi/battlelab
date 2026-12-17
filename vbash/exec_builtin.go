@@ -10,7 +10,7 @@ func isExecCommand(cmd *Command) bool {
 	return ok && name == "exec"
 }
 
-func (r *Runner) runExec(cmd *Command, io *IO) (int, error) {
+func (r *Runner) runExec(cmd *Command) (int, error) {
 	argv, err := r.expn.expandWords(cmd.Words)
 	if err != nil {
 		r.Env.SetStatus(1)
@@ -48,21 +48,18 @@ func (r *Runner) runExec(cmd *Command, io *IO) (int, error) {
 		r.Env.SetStatus(0)
 		return 0, nil
 	}
-	target := r.IO.clone()
-	cl := &redirectCleanup{}
-	for _, redir := range cmd.Redirs {
-		if err := r.applyRedirect(target, redir, cl); err != nil {
-			cl.close()
-			if errors.Is(err, errRedirectFailed) {
-				r.Env.SetStatus(1)
-				return 1, nil
-			}
-			r.Env.SetStatus(1)
-			return 1, err
+	target, cleanup, err := r.applyRedirects(cmd, r.IO)
+	if err != nil {
+		r.Env.SetStatus(1)
+		if errors.Is(err, errRedirectFailed) {
+			return 1, nil
 		}
+		return 1, err
+	}
+	if cleanup != nil {
+		defer cleanup()
 	}
 	code, err := r.dispatch(args, target, cmd.Pos)
-	cl.close()
 	r.Env.SetStatus(code)
 	if err != nil {
 		return code, err

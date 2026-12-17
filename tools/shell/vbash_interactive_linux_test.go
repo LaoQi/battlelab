@@ -10,7 +10,7 @@ import (
 )
 
 // 会话宿主架构下 vbash 的终端语义：一次 run_shell 自建一台虚拟 tty，
-// 所有外部命令共享它（各自独立进程组、前台命令设前台组）。
+// 前台外部命令共享它（各自独立进程组、设为前台组）。
 // 因此不再有「向调用方借终端」这一步 —— 下列用例覆盖新语义。
 
 func hostTool(t *testing.T) *Tool {
@@ -88,42 +88,6 @@ func TestVbashHostPipelineSharesTerminal(t *testing.T) {
 	got := shellStdout(res)
 	if !strings.Contains(got, "seg1-ok") || !strings.Contains(got, "seg2-ok") {
 		t.Errorf("管道各段应共享同一控制终端: %q", got)
-	}
-}
-
-// 后台命令与前台共用同一控制终端，但只有前台命令是前台进程组：
-// 前台段 pgid == tpgid，`&` 段 pgid != tpgid（各自一个作业组）。
-//
-// 注意后台那一条特意写成**组**（`{ …; } &`）：简单命令的 `&` 走 vbash 的
-// startAsync，由调用方进程直接起，根本不经会话宿主，测不到宿主的前台组语义。
-func TestVbashHostBackgroundNotForeground(t *testing.T) {
-	out := t.TempDir() + "/bg.txt"
-	res := hostTool(t).run(context.Background(), request{
-		Command: `sh -c 'echo "fg $(ps -o pid=,pgid=,tpgid= -p $$)"' ; ` +
-			`{ { sh -c 'echo "bg $(ps -o pid=,pgid=,tpgid= -p $$)"' > ` + out + `; } & }; sleep 1; cat ` + out,
-		TimeoutSec: 20,
-	})
-	got := shellStdout(res)
-	fg, bg := "", ""
-	for _, line := range strings.Split(got, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "fg "):
-			fg = strings.TrimPrefix(line, "fg ")
-		case strings.HasPrefix(line, "bg "):
-			bg = strings.TrimPrefix(line, "bg ")
-		}
-	}
-	if fg == "" || bg == "" {
-		t.Fatalf("前后台都应报出 pid/pgid/tpgid: %q", got)
-	}
-	_, fgPgid, fgTpgid := parseSeg(t, "前台", fg)
-	_, bgPgid, bgTpgid := parseSeg(t, "后台", bg)
-	if fgPgid != fgTpgid {
-		t.Errorf("前台命令应是前台组: pgid=%d tpgid=%d", fgPgid, fgTpgid)
-	}
-	if bgPgid == bgTpgid {
-		t.Errorf("& 起的后台作业不应是前台组: pgid=%d tpgid=%d", bgPgid, bgTpgid)
 	}
 }
 

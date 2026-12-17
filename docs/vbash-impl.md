@@ -1,7 +1,26 @@
 # 虚拟 bash：实施记录
 
 > 配套 `docs/vbash-plan.md`（范围与决策）。入门与文档导航见 `docs/vbash-intro.md`。
-> 本文只记**实施过程中的偏差与自定决策**，按阶段（S1…S12）分节，每节记录：做了什么、与规划不一致处、为什么。
+> 本文只记**实施过程中的偏差与自定决策**，按阶段（S1…S13）分节，每节记录：做了什么、与规划不一致处、为什么。
+
+## S13 执行层边界收口（2026-12-18）
+
+依据 `docs/vbash-plan.md` §10，保留解析与前台会话宿主架构，分四步落地：
+
+| 阶段 | 落地与验证重点 |
+|---|---|
+| 作用域与控制流 | `runner*` 统一有效 IO 和子级退出边界，管道先接好各段 IO，再执行。`runner_scope_test.go` 覆盖管道内 `exit`、`exec`、条件豁免和选项继承。 |
+| fd 与 FIFO | `io.go` 共享句柄所有权，`redirect.go` 用临时层恢复局部重定向，并在整组成功后提交 `exec` fd 表。提交不回滚已发生的文件创建或截断。`procsub.go` 让命令帧和打开的 fd 共同持有进程替换；关闭文件端点后才等待 FIFO 收尾。`io_owner_test.go` 与 `procsub_posix_test.go` 覆盖别名、继承、失败清理及后台持有。 |
+| 后台与等待 | `jobs_run.go` 不再另做展开、命令查找和启动；由正常分派回报真实 PID。工具通过 `BackgroundLocal` 让所有后台形态使用本地启动与围栏，保留直接使用库时零值下复合分支的 `Handler` 行为。后台管道每个外部段各有自己的进程组。Linux 集成测试覆盖输入、围栏、跨轮存活与结果封存，`jobs_test.go` 覆盖取消等待而不消费状态。 |
+| 解析与门禁 | `parser.go` 在复合列表实际遇到闭合符时要求列表非空，保留空源码与空 `$()`。`Invocation.Run` 优先返回已有错误，其次将非零状态包装为实现 `ExitCode() int` 的错误；Make 自测目标传播回放器退出状态。 |
+
+关键取舍：`$!` 保留上一个实际启动的简单后台外部进程 PID；没有实际 PID 的分支既不填占位值，也不清空旧值。
+工具的后台启动脱离本轮生命周期，但不会迁移已经由前台宿主启动的进程替换，也不会替调用方脱离真实控制会话。
+
+验收：Linux `go build ./...`、`go test ./...`、`go test -race ./vbash ./tools/shell`、`go vet ./...` 均通过；
+`make cross` 通过 macOS/Windows 的 vet 与逐包测试编译，未做两平台真机验证。Bubblewrap 的独立 mount/PID/网络命名空间内，
+用只读源码和用例挂载跑 `make vbash-check vbash-self vbash-self-detail`：各通过 362 个已有 golden 的用例，另有 1 个无 golden 的用例未比对。
+以固定返回非零的回放器验证两个自测目标均失败。未重录 golden，也未执行基准以外的历史会话命令。
 
 ## S12 进程替换 `<()` / `>()`（2026-11-27，把 §3.5 定稿落地）
 
@@ -205,7 +224,7 @@ heredoc 体、以及 `commandSubstitution` 的 `seg.Inner` 都在执行期重新
 | `tools/shell/messages.go` | vbash 描述句与两条装配错误文案 |
 | `tools/shell/shell.go` | `streamCapture.seal()`：`finish()` 幂等（放弃等待后迟到写入不再改动结果） |
 | `tools/shell/vbash_test.go` | 内建/展开/外部透传/环境注入/cwd/不支持不回落/语法错误/超时/纯内建死循环/中断/截断/装配校验/描述 |
-| `tools/shell/vbash_interactive_linux_test.go` | interactive 的 pty 集成用例（内建 read 可读、外部命令拿到真实 pts 与 `/dev/tty`、`GPG_TTY`/`SSH_TTY`、read 后外部命令不挂、后台作业与前台共用控制终端、stdin 重定向仍拿终端、借不到即报错、退出码与超时） |
+| `tools/shell/vbash_interactive_linux_test.go` | interactive 的 pty 集成用例（内建 read 可读、外部命令拿到真实 pts 与 `/dev/tty`、`GPG_TTY`/`SSH_TTY`、read 后外部命令不挂、后台作业行为（S13 后改为本地启动用例）、stdin 重定向仍拿终端、借不到即报错、退出码与超时） |
 | `vbash/runner.go` | `Config.ConfigureCmd`/`CancelCmd` 注入点（进程组与树杀策略留在调用方）、`branch()` 统一派生执行器、`runList` 每项前检查 `Ctx` |
 | `vbash/exec.go` | 外部命令套用 `ConfigureCmd`/`CancelCmd`（含 `WaitDelay`） |
 | `vbash/errors.go` | 位置为零时省略「第 0 行第 0 列」 |

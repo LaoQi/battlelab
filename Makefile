@@ -30,10 +30,10 @@ vbash-run:
 
 vbash-self:
 	@go build -o /tmp/vbashrun ./vbash/testdata/cmd/vbashrun
-	@cd $(VBASH_DIR) && ./run.py --target /tmp/vbashrun || true
+	@cd $(VBASH_DIR) && ./run.py --target /tmp/vbashrun
 
 vbash-self-detail:
 	@go build -o /tmp/vbashrun ./vbash/testdata/cmd/vbashrun
-	@cd $(VBASH_DIR) && ./run.py --target /tmp/vbashrun -v --max-fail-print 100 || true
+	@cd $(VBASH_DIR) && ./run.py --target /tmp/vbashrun -v --max-fail-print 100
 
 .PHONY: test cross vbash-check vbash-record vbash-naive vbash-run vbash-self vbash-self-detail

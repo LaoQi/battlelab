@@ -3,10 +3,8 @@ package vbash
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -40,29 +38,17 @@ const (
 
 var procSubSeq atomic.Uint64
 
-// procSub 是一次进程替换的执行期实体。
-//
-// 寿命：登记在**当前简单命令**的帧上（`runCommand` 的 defer 收摊），
-// `exec > >(...)` 这种把 fd 留给 shell 的写法登记在脚本级，脚本结束时收摊。
 type procSub struct {
-	path   string
-	out    bool // true = `>(...)`：消费者写、内层读
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	// outw/errw 是展开那一刻的 stdout/stderr：内层与之并发写，调用方需保证并发安全。
-	outw io.Writer
-	errw io.Writer
-
-	mu     sync.Mutex
-	writer *os.File // `>(...)`：保护写端，避免内层在消费者写入之前就读到 EOF
-	// shellw 是 shell 自己持有的写端（`exec > >(...)` 把 fd 留给了 shell）：
-	// 它不归 redirectCleanup 管，不在这里关掉，内层就永远等不到 EOF，
-	// 收摊只能靠超时 + cancel 硬杀（既慢又可能丢内层还没写出的数据）。
-	shellw *os.File
+	path       string
+	out        bool
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       chan struct{}
+	refs       atomic.Int64
+	writer     *os.File
+	stopParent func() bool
 }
 
-// procSubstitution 是展开期入口：造 FIFO、起内层、登记到当前帧。
 func (r *Runner) procSubstitution(seg Segment) (string, error) {
 	if plat.Mkfifo == nil {
 		construct := "进程替换 '<(...)'"
@@ -78,15 +64,12 @@ func (r *Runner) procSubstitution(seg Segment) (string, error) {
 	if err != nil {
 		return "", runtimeErrf(seg.Pos, "进程替换：%s", errText(err))
 	}
-	// 内层的 stdout/stderr 取**展开这一刻**的 IO，与 bash 的 fork 时机一致：
-	// `exec > >(tee log)` 的重定向在目标展开之后才生效，内层继承到的必须是旧的
-	// stdout，否则 tee 会写回自己读的那条 FIFO（实测无限回灌）。
-	ps := r.startProcSub(seg, path, r.IO.Out, r.IO.Err)
-	if r.procSubPersist {
-		r.rootProcSubs = append(r.rootProcSubs, ps)
-	} else {
-		r.procSubs = append(r.procSubs, ps)
+	ps, err := r.startProcSub(seg, path)
+	if err != nil {
+		os.Remove(path)
+		return "", runtimeErrf(seg.Pos, "进程替换：%s", errText(err))
 	}
+	r.procSubs = append(r.procSubs, ps)
 	return plat.FromHost(path), nil
 }
 
@@ -107,129 +90,93 @@ func makeFifoPath() (string, error) {
 	return "", errors.New("无法创建命名管道")
 }
 
-// startProcSub 起内层 goroutine。
-//
-// Env/funcs 的克隆在**调用方** goroutine 里同步做完：内层与解释器主 goroutine
-// 并发，之后再读 r.Env/r.funcs 就是数据竞争。
-func (r *Runner) startProcSub(seg Segment, path string, out io.Writer, errw io.Writer) *procSub {
-	ctx, cancel := context.WithCancel(r.Ctx)
-	ps := &procSub{
-		path:   path,
-		out:    seg.ProcOut,
-		ctx:    ctx,
-		cancel: cancel,
-		done:   make(chan struct{}),
-		outw:   out,
-		errw:   errw,
+func (r *Runner) startProcSub(seg Segment, path string) (*procSub, error) {
+	ctx, cancel := context.WithCancel(backgroundCtx(r.Ctx))
+	ps := &procSub{path: path, out: seg.ProcOut, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	ps.stopParent = context.AfterFunc(r.Ctx, cancel)
+	ps.refs.Store(1)
+	var read *os.File
+	if ps.out {
+		var err error
+		read, err = fifoOpenRead(path)
+		if err != nil {
+			ps.stopParent()
+			cancel()
+			return nil, err
+		}
+		ps.writer, err = fifoOpenWrite(ctx, path)
+		if err != nil {
+			read.Close()
+			ps.stopParent()
+			cancel()
+			return nil, err
+		}
 	}
-	sub := r.branch(r.Env.Clone(), nil)
-	script := seg.Sub
+	sub := r.branch(r.Env.Clone(), r.IO.clone())
+	sub.Ctx = ctx
+	if read != nil {
+		sub.IO.withFile(0, read, true, false, nil)
+		sub.IO.stdinBound = true
+	} else {
+		sub.IO.withReader(0, emptyReader())
+		sub.IO.stdinBound = false
+		sub.IO.withWriter(1, nil)
+	}
 	go func() {
 		defer close(ps.done)
-		if ps.out {
-			ps.runWritingConsumer(sub, script)
-			return
-		}
-		ps.runReadingConsumer(sub, script)
+		defer ps.cancel()
+		defer ps.stopParent()
+		_, _ = sub.runScope(func() (int, error) {
+			if !ps.out {
+				f, err := fifoOpenWrite(ctx, path)
+				if err != nil {
+					return 1, err
+				}
+				sub.IO.withFile(1, f, false, true, nil)
+			}
+			return sub.runList(seg.Sub)
+		})
 	}()
-	return ps
+	return ps, nil
 }
 
-// runReadingConsumer 服务 `<(...)`：内层命令写 FIFO，消费者按名字读。
-func (ps *procSub) runReadingConsumer(sub *Runner, script *List) {
-	f, err := fifoOpenWrite(ps.ctx, ps.path)
-	if err != nil {
-		// 没人读（`echo <(cmd)`）或已取消：静默收场——bash 在这里也没有诊断，
-		// 只有内层自己被打断（SIGPIPE）的痕迹。
-		return
+func (r *Runner) procSubForPath(path string) *procSub {
+	for _, ps := range r.procSubs {
+		if ps.path == path {
+			return ps
+		}
 	}
-	defer f.Close()
-	io := &IO{In: emptyReader(), Out: f, Err: ps.errw}
-	sub.Ctx = ps.ctx
-	sub.IO = io
-	sub.expn.io = io
-	_, _ = sub.runList(script, io)
+	return nil
 }
 
-// runWritingConsumer 服务 `>(...)`：消费者按名字写，内层命令读。
-func (ps *procSub) runWritingConsumer(sub *Runner, script *List) {
-	f, err := fifoOpenRead(ps.path)
-	if err != nil {
-		return
+func (r *Runner) openRedirect(target string, flags int) (*os.File, error) {
+	path := r.hostPath(target)
+	if ps := r.procSubForPath(path); ps != nil && ps.out && flags&os.O_WRONLY != 0 {
+		if f := ps.writer; f != nil {
+			ps.writer = nil
+			return f, nil
+		}
+		return fifoOpenWrite(ps.ctx, path)
 	}
-	defer f.Close()
-	// 保护写端：消费者还没打开写端时（外部进程要等我们把它启动起来），内层不能先看到
-	// EOF。它由收摊时的 close 关掉，那一刻内层才读到 EOF——与 bash「fd 留到命令结束」同构。
-	if w, err := fifoOpenWrite(ps.ctx, ps.path); err == nil {
-		ps.setWriter(w)
-	}
-	io := &IO{In: f, Out: ps.outw, Err: ps.errw}
-	sub.Ctx = ps.ctx
-	sub.IO = io
-	sub.expn.io = io
-	_, _ = sub.runList(script, io)
-	ps.closeWriter()
+	return os.OpenFile(path, flags, 0o666)
 }
 
-func (ps *procSub) setWriter(f *os.File) {
-	ps.mu.Lock()
-	ps.writer = f
-	ps.mu.Unlock()
+func (ps *procSub) drop() bool {
+	return ps.refs.Add(-1) == 0
 }
 
-// adoptShellWriter 登记 shell 自己持有的写端（由 applyExecRedirects 在重定向装配后调用）。
-func (ps *procSub) adoptShellWriter(f *os.File) {
-	ps.mu.Lock()
-	ps.shellw = f
-	ps.mu.Unlock()
-}
-
-func (ps *procSub) closeShellWriter() {
-	ps.mu.Lock()
-	f := ps.shellw
-	ps.shellw = nil
-	ps.mu.Unlock()
-	if f != nil {
-		f.Close()
-	}
-}
-
-func (ps *procSub) closeWriter() {
-	ps.mu.Lock()
-	w := ps.writer
-	ps.writer = nil
-	ps.mu.Unlock()
-	if w != nil {
-		w.Close()
-	}
-}
-
-// close 收摊：取消内层、删掉名字、等它退出（有上限，不拖住外层命令）。
-func (ps *procSub) close() {
-	if ps == nil {
-		return
+func (ps *procSub) finish() {
+	if ps.writer != nil {
+		ps.writer.Close()
 	}
 	if ps.out {
-		// 先放掉保护写端：消费者已经结束，内层此刻才该看到干净的 EOF。
-		// **不能**先 cancel：内层可能还没 start，一 cancel 它连命令都起不来
-		// （实测过：`echo hi > >(cat)` 会静默丢输出）。
-		ps.closeWriter()
-		ps.closeShellWriter()
-		if !ps.waitDone() {
-			// 内层还在跑（消费者早退，或内层本身就是长命令）：取消收场，不等它。
-			// **不要**在这里关内层的读端：它可能正被内层当 stdin 交给子进程，
-			// os/exec 的 Cmd.Start 会调 Fd()，跨 goroutine 关 *os.File 是数据竞争
-			// （CPU 压力下 -race 能稳定撞出）。读端由内层 goroutine 自己的 defer 关。
-			ps.cancel()
-		}
-		os.Remove(ps.path)
-		return
+		ps.waitDone()
 	}
-	// `<(...)`：取消 + 删名字。仍在轮询 open 的内层下一步就拿到 ENOENT 而退出；
-	// 已经在写的内层下一次写就是 EPIPE（bash 那边是 SIGPIPE），同样收场。
 	ps.cancel()
 	os.Remove(ps.path)
-	ps.waitDone()
+	if !ps.out {
+		ps.waitDone()
+	}
 }
 
 func (ps *procSub) waitDone() bool {
@@ -245,16 +192,14 @@ func (ps *procSub) waitDone() bool {
 func (r *Runner) flushProcSubs() {
 	subs := r.procSubs
 	r.procSubs = nil
-	for _, ps := range subs {
-		ps.close()
-	}
+	releaseProcSubs(subs)
 }
 
-// flushRootProcSubs 收摊脚本级实体（`exec > >(...)` 这类把 fd 留给 shell 的写法）。
-func (r *Runner) flushRootProcSubs() {
-	subs := r.rootProcSubs
-	r.rootProcSubs = nil
+func releaseProcSubs(subs []*procSub) {
 	for _, ps := range subs {
-		ps.close()
+		ps.stopParent()
+		if ps.drop() {
+			ps.finish()
+		}
 	}
 }

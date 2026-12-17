@@ -23,7 +23,7 @@ func posixPlatform() platformOps {
 		DeliverSignal: func(pid, sig int) bool {
 			return syscall.Kill(pid, syscall.Signal(sig)) == nil
 		},
-		SetProcessGroup: func(cmd *exec.Cmd) {
+		SetProcessGroup: func(cmd *exec.Cmd, _ bool) {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		},
 		CanReap: true,

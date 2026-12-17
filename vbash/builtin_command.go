@@ -221,7 +221,7 @@ func (r *Runner) commandExecute(opts commandOpts, io *IO, pos Pos) (int, error) 
 		// 解析不到就是 127，与 bash 一致：实测 `PATH=/tmp/pt:$PATH; command -p ptool`
 		// 在 ptool 只存在于 /tmp/pt 时报 command not found。
 		if full, ok := r.commandResolveDefault(opts.args[0]); ok {
-			return r.spawn(full, opts.args, io, pos)
+			return r.spawn(full, opts.args, io, pos, nil)
 		}
 		r.diagf(io.Err, pos, "%s: command not found", opts.args[0])
 		return 127, nil

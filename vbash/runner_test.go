@@ -2,6 +2,7 @@ package vbash
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -363,6 +364,63 @@ func TestRunSyntaxError(t *testing.T) {
 	}
 	if !strings.Contains(got.stderr, "syntax error near unexpected token `;'") {
 		t.Errorf("stderr 为 %q", got.stderr)
+	}
+}
+
+func TestRunEmptyCompoundSyntaxError(t *testing.T) {
+	cases := []struct {
+		script, token string
+	}{
+		{"()", ")"},
+		{"(\n# empty\n)", ")"},
+		{"{ }", "}"},
+		{"{\n# empty\n}", "}"},
+		{"fn() { }", "}"},
+		{"fn() ( )", ")"},
+		{"for x in; do done", "done"},
+		{"while do :; done", "do"},
+		{"while false; do done", "done"},
+		{"until do :; done", "do"},
+		{"until true; do done", "done"},
+		{"if then :; fi", "then"},
+		{"if false; then else :; fi", "else"},
+		{"if true; then fi", "fi"},
+		{"if true; then :; elif then :; fi", "then"},
+		{"if true; then :; elif true; then elif false; then :; fi", "elif"},
+		{"if true; then :; elif true; then fi", "fi"},
+		{"if true; then :; else fi", "fi"},
+		{`echo "$(if true; then fi)"`, "fi"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.script, func(t *testing.T) {
+			src := "echo must-not-run; " + tc.script
+			var out, stderr strings.Builder
+			code, err := RunScript(context.Background(), src, Config{Stdout: &out, Stderr: &stderr})
+			var syntax *SyntaxError
+			if code != 2 || !errors.As(err, &syntax) || syntax.Token != tc.token {
+				t.Fatalf("code=%d err=%v syntax=%#v stderr=%q", code, err, syntax, stderr.String())
+			}
+			if out.Len() != 0 {
+				t.Fatalf("脚本已执行: %q", out.String())
+			}
+		})
+	}
+}
+
+func TestRunAllowsEmptySourceAndCommandSubstitution(t *testing.T) {
+	for src, want := range map[string]string{
+		"\n # only a comment\n":                                "",
+		`printf '<%s>\n' "$()" "$( )"`:                         "<>\n<>\n",
+		"printf '<%s>\\n' \"$(\n# comment\n)\"":                "<>\n",
+		`for x in; do :; done; ( : ); { :; }; fn() { :; }; fn`: "",
+	} {
+		t.Run(src, func(t *testing.T) {
+			var out strings.Builder
+			code, err := RunScript(context.Background(), src, Config{Stdout: &out})
+			if code != 0 || err != nil || out.String() != want {
+				t.Fatalf("code=%d err=%v stdout=%q, want %q", code, err, out.String(), want)
+			}
+		})
 	}
 }
 

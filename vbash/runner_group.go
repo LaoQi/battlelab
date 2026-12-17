@@ -12,31 +12,9 @@ type funcDef struct {
 	redirs []*Redirect
 }
 
-func (r *Runner) runSubshell(list *List, io *IO) (int, error) {
-	// 子 shell 用自己的 fd 表：`( exec > f )` 不得外泄到父 shell（bash 语义）。
-	io = io.clone()
-	sub := r.branch(r.Env.Clone(), io)
-	sub.ErrExit = r.ErrExit
-	sub.NoClobber = r.NoClobber
-	code, err := sub.runList(list, io)
-	var exitReq ExitRequest
-	if err != nil && asExit(err, &exitReq) {
-		return exitReq.Code, nil
-	}
-	return code, err
-}
-
-func (r *Runner) runBraceGroup(list *List, io *IO) (int, error) {
-	return r.runList(list, io)
-}
-
-func asExit(err error, target *ExitRequest) bool {
-	e, ok := err.(ExitRequest)
-	if ok {
-		*target = e
-		return true
-	}
-	return false
+func (r *Runner) runSubshell(list *List) (int, error) {
+	sub := r.branch(r.Env.Clone(), r.IO.clone())
+	return sub.runScope(func() (int, error) { return sub.runList(list) })
 }
 
 func (r *Runner) registerFunc(def *FuncDef) {
@@ -69,7 +47,7 @@ func (r *Runner) callFunc(name string, argv []string, io *IO, pos Pos) (int, boo
 	r.loopNest = 0
 	defer func() { r.loopNest = savedLoop }()
 	r.Env = local
-	r.expn = &expansion{env: local, runs: r, io: r.IO}
+	r.expn = &expansion{env: local, runs: r}
 	defer func() {
 		r.Env = savedEnv
 		r.expn = savedExpn
@@ -86,8 +64,9 @@ func (r *Runner) callFunc(name string, argv []string, io *IO, pos Pos) (int, boo
 	if cleanup != nil {
 		defer cleanup()
 	}
+	defer r.useIO(callIO)()
 	r.funcDepth++
-	code, err := r.runFuncBody(fn, callIO)
+	code, err := r.runCommand(fn.body)
 	r.funcDepth--
 	var ret ReturnRequest
 	if err != nil {
@@ -100,11 +79,4 @@ func (r *Runner) callFunc(name string, argv []string, io *IO, pos Pos) (int, boo
 		}
 	}
 	return code, true, err
-}
-
-func (r *Runner) runFuncBody(fn *funcDef, io *IO) (int, error) {
-	if fn.body.Group != nil {
-		return r.runList(fn.body.Group, io)
-	}
-	return r.runCommand(fn.body, io)
 }

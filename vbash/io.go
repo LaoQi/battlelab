@@ -3,9 +3,11 @@ package vbash
 import (
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -19,6 +21,47 @@ type IO struct {
 	Extra   map[int]io.Writer
 	ExtraIn map[int]io.Reader
 	Shut    map[int]bool
+
+	owned        map[int]*fdOwner
+	overlay      *IO
+	mask         map[int]bool
+	stdinBound   bool
+	defaultInput map[int]bool
+}
+
+type fdOwner struct {
+	refs atomic.Int64
+	file *os.File
+	proc *procSub
+}
+
+func (o *fdOwner) retain() {
+	if o != nil {
+		o.refs.Add(1)
+	}
+}
+
+func (o *fdOwner) release() *procSub {
+	if o != nil && o.refs.Add(-1) == 0 {
+		o.file.Close()
+		if o.proc != nil && o.proc.drop() {
+			return o.proc
+		}
+	}
+	return nil
+}
+
+func (x *IO) release() {
+	var finish []*procSub
+	for _, o := range x.owned {
+		if ps := o.release(); ps != nil {
+			finish = append(finish, ps)
+		}
+	}
+	x.owned = nil
+	for _, ps := range finish {
+		ps.finish()
+	}
 }
 
 func (x *IO) closed(fd int) bool {
@@ -34,94 +77,141 @@ func (x *IO) writer(fd int) (io.Writer, bool) {
 	}
 	switch fd {
 	case 0:
-		if w, ok := x.In.(io.Writer); ok {
+		if w, ok := x.Extra[0]; ok {
 			return w, true
 		}
-		return nil, false
+		w, ok := x.In.(io.Writer)
+		return w, ok && x.owned[0] == nil
 	case 1:
-		return x.Out, true
+		_, unavailable := x.Out.(errWriter)
+		return x.Out, !unavailable
 	case 2:
-		return x.Err, true
-	}
-	if x.Extra == nil {
-		return nil, false
+		_, unavailable := x.Err.(errWriter)
+		return x.Err, !unavailable
 	}
 	w, ok := x.Extra[fd]
 	return w, ok
 }
 
-// reader 返回 fd 的读取端。fd 0 恒有读取端（未注入视作空输入），3 以上不存在即 false。
 func (x *IO) reader(fd int) (io.Reader, bool) {
 	if x.closed(fd) {
 		return nil, false
 	}
 	if fd == 0 {
+		if x.In == nil {
+			if _, writeOnly := x.Extra[0]; writeOnly {
+				return nil, false
+			}
+		}
 		return x.input(), true
-	}
-	if x.ExtraIn == nil {
-		return nil, false
 	}
 	r, ok := x.ExtraIn[fd]
 	return r, ok
 }
 
 func (x *IO) withReader(fd int, r io.Reader) {
-	if x.Shut != nil {
-		delete(x.Shut, fd)
-	}
-	if fd == 0 {
-		x.In = r
-		return
-	}
-	if x.ExtraIn == nil {
-		x.ExtraIn = map[int]io.Reader{}
-	}
-	x.ExtraIn[fd] = r
+	x.setFD(fd, r, nil, false, false, nil)
 }
 
 func (x *IO) withWriter(fd int, w io.Writer) {
-	if x.Shut != nil {
-		delete(x.Shut, fd)
+	x.setFD(fd, nil, w, true, false, nil)
+}
+
+func (x *IO) withFile(fd int, f *os.File, read, write bool, ps *procSub) {
+	o := &fdOwner{file: f, proc: ps}
+	if ps != nil {
+		ps.refs.Add(1)
 	}
-	switch fd {
-	case 0:
-		if r, ok := w.(io.Reader); ok {
-			x.In = r
-			return
-		}
-	case 1:
-		x.Out = w
-		return
-	case 2:
-		x.Err = w
-		return
+	var r io.Reader
+	var w io.Writer
+	if read {
+		r = f
 	}
-	if x.Extra == nil {
-		x.Extra = map[int]io.Writer{}
+	if write {
+		w = f
 	}
-	x.Extra[fd] = w
+	x.setFD(fd, r, w, write, false, o)
 }
 
 func (x *IO) shutFd(fd int) {
+	x.setFD(fd, nil, nil, false, true, nil)
+}
+
+func (x *IO) copyFD(fd int, src *IO, from int) {
+	r, _ := src.reader(from)
+	w, writable := src.writer(from)
+	fromDefault := src.defaultInput[from]
+	x.setFD(fd, r, w, writable, src.closed(from), src.owned[from])
+	if fromDefault {
+		if x.defaultInput == nil {
+			x.defaultInput = make(map[int]bool)
+		}
+		x.defaultInput[fd] = true
+	}
+}
+
+func (x *IO) persistFD(fd int, src *IO) {
+	for layer := x; layer != nil; layer = layer.overlay {
+		layer.copyFD(fd, src, fd)
+		if fd == 0 {
+			layer.stdinBound = true
+		}
+		if layer.mask[fd] {
+			break
+		}
+	}
+}
+
+func (x *IO) setFD(fd int, r io.Reader, w io.Writer, writable, shut bool, o *fdOwner) {
+	old := x.owned[fd]
+	o.retain()
+	if o != nil {
+		if x.owned == nil {
+			x.owned = map[int]*fdOwner{}
+		}
+		x.owned[fd] = o
+	} else {
+		delete(x.owned, fd)
+	}
+	delete(x.defaultInput, fd)
+	delete(x.ExtraIn, fd)
+	delete(x.Extra, fd)
+	delete(x.Shut, fd)
+	if shut {
+		if x.Shut == nil {
+			x.Shut = map[int]bool{}
+		}
+		x.Shut[fd] = true
+	}
+	if fd == 0 {
+		x.In = r
+	} else if r != nil {
+		if x.ExtraIn == nil {
+			x.ExtraIn = map[int]io.Reader{}
+		}
+		x.ExtraIn[fd] = r
+	}
 	switch fd {
-	case 0:
-		x.In = emptyReader()
-	case 1:
-		x.Out = errWriter{}
-	case 2:
-		x.Err = errWriter{}
+	case 1, 2:
+		if !writable {
+			w = errWriter{fd}
+		}
+		if fd == 1 {
+			x.Out = w
+		} else {
+			x.Err = w
+		}
 	default:
-		if x.Extra != nil {
-			delete(x.Extra, fd)
-		}
-		if x.ExtraIn != nil {
-			delete(x.ExtraIn, fd)
+		if writable {
+			if x.Extra == nil {
+				x.Extra = map[int]io.Writer{}
+			}
+			x.Extra[fd] = w
 		}
 	}
-	if x.Shut == nil {
-		x.Shut = map[int]bool{}
+	if ps := old.release(); ps != nil {
+		ps.finish()
 	}
-	x.Shut[fd] = true
 }
 
 type closedFdError struct{ fd int }
@@ -167,7 +257,7 @@ func (x *IO) input() io.Reader {
 }
 
 func (x *IO) clone() *IO {
-	c := &IO{In: x.In, Out: x.Out, Err: x.Err}
+	c := &IO{In: x.In, Out: x.Out, Err: x.Err, stdinBound: x.stdinBound, defaultInput: maps.Clone(x.defaultInput)}
 	if len(x.Shut) > 0 {
 		c.Shut = make(map[int]bool, len(x.Shut))
 		for k, v := range x.Shut {
@@ -184,6 +274,13 @@ func (x *IO) clone() *IO {
 		c.ExtraIn = make(map[int]io.Reader, len(x.ExtraIn))
 		for k, v := range x.ExtraIn {
 			c.ExtraIn[k] = v
+		}
+	}
+	if len(x.owned) > 0 {
+		c.owned = make(map[int]*fdOwner, len(x.owned))
+		for fd, o := range x.owned {
+			o.retain()
+			c.owned[fd] = o
 		}
 	}
 	return c

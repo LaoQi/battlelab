@@ -107,18 +107,25 @@ func loopDepthArg(argv []string) int {
 func builtinWait(r *Runner, argv []string, io *IO, pos Pos) (int, error) {
 	args := argv[1:]
 	r.initJobs()
+	if err := r.Ctx.Err(); err != nil {
+		return 130, err
+	}
 	if len(args) == 0 {
 		for _, j := range r.jobs.pending() {
-			<-j.done
+			if code, err := j.wait(r.Ctx); err != nil {
+				return code, err
+			}
 		}
 		return 0, nil
 	}
 	status := 0
 	for _, a := range args {
+		if err := r.Ctx.Err(); err != nil {
+			return 130, err
+		}
 		j := waitTarget(r, a)
 		if j == nil {
-			pid, ok := parseDecimalInt(a)
-			_ = pid
+			_, ok := parseDecimalInt(a)
 			if ok {
 				r.diagfName(io.Err, pos, "wait", "pid %s is not a child of this shell", a)
 			} else {
@@ -127,8 +134,10 @@ func builtinWait(r *Runner, argv []string, io *IO, pos Pos) (int, error) {
 			status = 127
 			continue
 		}
-		<-j.done
-		code, _ := j.status()
+		code, err := j.wait(r.Ctx)
+		if err != nil {
+			return code, err
+		}
 		status = code
 		r.jobs.consume(j)
 	}

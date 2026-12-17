@@ -79,14 +79,15 @@ cd testdata/vbash-bench
 ```
 
 调用约定是 `TARGET -c "$command"`（与 bash 一致）。若被测实现入口不同，用
-`--target-cmd 'vbash run -c {cmd}'`。
+`--target-cmd 'vbash run -c {cmd}'`。`make vbash-self` 和 `make vbash-self-detail` 会传播回放失败的退出状态。
 
 ## 5 设计要点
 
-**沙箱隔离**：每条用例独立临时目录，`HOME`/`TMPDIR` 均指向沙箱内，结束即销毁。用例不依赖
-本机状态，也不污染本机。副作用（新建文件）可被记录比对。
+**工作目录与隔离**：每条用例使用独立临时目录，`HOME`/`TMPDIR` 指向该目录，结束即销毁。
+运行回放前，按 `AGENTS.md` 在容器、mount namespace 或只读 bind mount 内隔离宿主；临时目录只用于布置和比对副作用，
+不是文件系统隔离。
 
-**`setup` 同样在沙箱内跑**：`setup` 块以 `cwd` = 沙箱根、`HOME`/`TMPDIR` = 沙箱内执行，
+**`setup` 同样在隔离环境内跑**：`setup` 块以用例临时目录作为 `cwd`、`HOME` 和 `TMPDIR`，
 不继承调用者的家目录。写 `setup` 时仍应只用相对路径——越界的绝对路径不会被子目录隔离挡住。
 
 **golden 确定性**：已验证重复录制 diff 为空。含绝对路径或时间戳的输出必须在用例里

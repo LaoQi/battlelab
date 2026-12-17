@@ -13,7 +13,7 @@ import (
 )
 
 // runVbash 执行一条 vbash 脚本。普通与 interactive 走**同一条**路径：
-// 外部命令一律交给会话宿主，宿主在虚拟 pty 内为命令建独立进程组、并按需
+// 前台外部命令交给会话宿主，宿主在虚拟 pty 内为命令建独立进程组、并按需
 // 把它设为该 pty 的前台组。于是 sudo/ssh/gpg 在脚本任意位置（含管道中间段）
 // 都能打开 /dev/tty 与用户应答，而 tanya 自己始终是真实终端的前台组。
 //
@@ -71,17 +71,18 @@ func (t *Tool) runVbash(ctx context.Context, command string, timeoutSec int, dir
 	}
 
 	cfg := vbash.Config{
-		Dir:       dir,
-		Home:      t.homeDir(),
-		Env:       t.environList(),
-		Arg0:      vbashArg0(t.profile),
-		Stdout:    &stdout,
-		Stderr:    &stderr,
-		Stdin:     &hostTTYReader{h: host, ctx: runCtx},
-		ShellName: vbashShellName(t.profile),
-		CancelCmd: platform.KillGroup,
-		Fence:     t.fence,
-		Handler:   t.hostHandler(host),
+		Dir:             dir,
+		Home:            t.homeDir(),
+		Env:             t.environList(),
+		Arg0:            vbashArg0(t.profile),
+		Stdout:          &stdout,
+		Stderr:          &stderr,
+		Stdin:           &hostTTYReader{h: host, ctx: runCtx},
+		ShellName:       vbashShellName(t.profile),
+		CancelCmd:       platform.KillGroup,
+		Fence:           t.fence,
+		Handler:         t.hostHandler(host),
+		BackgroundLocal: true,
 	}
 	if runCtx.Err() != nil {
 		res.Interrupted = true
@@ -165,13 +166,12 @@ func isPlainStdin(r io.Reader) bool {
 // 环境与解释器的 `$PATH` 无关），argv 保持用户原文，子进程的 `$0` 才与 bash 一致。
 func (t *Tool) hostHandler(h *sessionHost) vbash.Handler {
 	return func(ctx context.Context, r *vbash.Runner, path string, argv []string, in *vbash.IO) (int, error) {
-		// 前台标记由解释器给出：它才知道这条命令是不是 & 起的后台作业。
 		req := reqPayload{
 			path:  path,
 			argv:  argv,
 			cwd:   r.HostDir(),
 			env:   r.Env.Environ(),
-			front: !r.Background(),
+			front: true,
 			// 作业 id：同一条管道的各段带同一个值，宿主据此把它们归进
 			// 同一个进程组（管道中间段因此也能成为前台组读 /dev/tty）。
 			job: r.JobID(),

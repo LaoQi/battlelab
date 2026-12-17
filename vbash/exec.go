@@ -12,6 +12,10 @@ import (
 )
 
 func (r *Runner) runExternal(argv []string, io *IO, pos Pos) (int, error) {
+	return r.runExternalWithStart(argv, io, pos, nil)
+}
+
+func (r *Runner) runExternalWithStart(argv []string, io *IO, pos Pos, started func(int)) (int, error) {
 	full, code, ok := r.resolveExternal(argv[0], io, pos)
 	if !ok {
 		return code, nil
@@ -19,7 +23,7 @@ func (r *Runner) runExternal(argv []string, io *IO, pos Pos) (int, error) {
 	if !r.noArgvHost {
 		argv = r.hostArgv(argv)
 	}
-	return r.spawn(full, argv, io, pos)
+	return r.spawn(full, argv, io, pos, started)
 }
 
 // resolveExternal 解析外部命令，返回**宿主形态**的路径（绝对路径或原样的裸名字）。
@@ -130,8 +134,8 @@ func hasAnySuffix(name string, suffixes []string) bool {
 	return false
 }
 
-func (r *Runner) spawn(full string, argv []string, io *IO, pos Pos) (int, error) {
-	if r.Exec != nil {
+func (r *Runner) spawn(full string, argv []string, io *IO, pos Pos, started func(int)) (int, error) {
+	if r.Exec != nil && started == nil && !(r.bg && r.backgroundLocal) {
 		code, err := r.Exec(r.Ctx, r, full, argv, io)
 		if err != nil {
 			return code, err
@@ -155,6 +159,9 @@ func (r *Runner) spawn(full string, argv []string, io *IO, pos Pos) (int, error)
 			done := make(chan struct{})
 			defer close(done)
 			r.fence.register(cmd.Process.Pid, done)
+		}
+		if started != nil {
+			started(cmd.Process.Pid)
 		}
 		return cmd.Wait()
 	}()
@@ -184,7 +191,7 @@ func (r *Runner) newCmd(ctx context.Context, full string, argv []string, io *IO)
 	cmd.Stdin = io.In
 	cmd.Stdout = io.Out
 	cmd.Stderr = io.Err
-	plat.SetProcessGroup(cmd)
+	plat.SetProcessGroup(cmd, r.bg)
 	if r.ConfigureCmd != nil {
 		r.ConfigureCmd(cmd, CmdState{Background: r.bg, InPipeline: r.inPipe})
 	}

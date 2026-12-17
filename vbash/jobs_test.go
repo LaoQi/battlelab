@@ -2,6 +2,7 @@ package vbash
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -227,6 +228,58 @@ func TestWaitNoArgWaitsSubshellBranch(t *testing.T) {
 	}
 	if elapsed < 900*time.Millisecond {
 		t.Fatalf("wait 无参未等待 goroutine 分支，耗时 %v", elapsed)
+	}
+}
+
+func TestWaitCancellationKeepsJob(t *testing.T) {
+	for _, form := range []string{"wait", "wait $!"} {
+		t.Run(form, func(t *testing.T) {
+			dir := t.TempDir()
+			fence := NewFence()
+			t.Cleanup(func() { fence.Reap() })
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			r := NewRunner(ctx, Config{Dir: dir, Env: []string{testPath}, Fence: fence})
+			run := func(src string) (int, error) {
+				list, err := Parse(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r.RunList(list)
+			}
+			if code, err := run(`sh -c 'while [ ! -f release ]; do sleep 0.02; done; exit 7' &`); code != 0 || err != nil {
+				t.Fatalf("launch: %d %v", code, err)
+			}
+			pid, ok := r.jobs.lastPid()
+			if !ok {
+				t.Fatal("no background PID")
+			}
+			defer os.WriteFile(dir+"/release", nil, 0o600)
+			waitCtx, stopWait := context.WithCancel(ctx)
+			defer stopWait()
+			timer := time.AfterFunc(50*time.Millisecond, stopWait)
+			defer timer.Stop()
+			r.Ctx = waitCtx
+			if code, err := run(form); code != 130 || !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled wait: %d %v", code, err)
+			}
+			if r.jobs.byPid(pid) == nil {
+				t.Fatal("canceled wait consumed the background job")
+			}
+			if err := os.WriteFile(dir+"/release", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.Ctx = ctx
+			if code, err := run("wait"); code != 0 || err != nil {
+				t.Fatalf("wait all: %d %v", code, err)
+			}
+			if code, err := run("wait $!"); code != 7 || err != nil {
+				t.Fatalf("wait by PID: %d %v", code, err)
+			}
+			if code, err := run("wait $!"); code != 127 || err != nil {
+				t.Fatalf("wait again: %d %v", code, err)
+			}
+		})
 	}
 }
 

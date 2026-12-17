@@ -103,9 +103,7 @@
 | `set -e; false & echo after; echo end` | 无输出 rc=1 | `after`/`end` rc=0 | 同 |
 | `$!` | 空 | pid | pid |
 
-配套：`wait`（无参/PID）返回作业状态、`$!` 为最近后台 pid；**作业控制（`jobs`/`kill %N`/`fg`/`bg`）不做**；
-后台命令 stdin 接 `/dev/null`、
-赋值与 `cd` 不回流父 shell（库内 goroutine 需隔离 env，与 bash 子 shell 的偶然共享不同，属有意偏差）。
+当前 `wait`、`$!`、默认 stdin 及后台隔离语义见 `docs/vbash-capability.md` §3.3、§4；作业控制仍不在范围内。
 
 ### 3.1 进程围栏（禁止污染宿主）
 
@@ -312,7 +310,7 @@
 
 两个选项都被静默忽略。
 
-- **pipefail**：`Runner.PipeFail`，`runPipeline` 在开启时取**首个非零段**的状态
+- **pipefail**：`Runner.PipeFail`，`runPipeline` 在开启时取**最右非零段**的状态（执行层收口后，见 `docs/vbash-capability.md` §4）
   （`false|true`→1、`true|false|true`→1、`echo hi|false|echo x`→1 且 stdout 完整）。
 - **nounset**：`Env.NounSet`；`$VAR`、`${VAR}`、赋值右侧、算术裸名、`$1` 未绑定时打
   `<shell>: line N: NAME: unbound variable` 并以 **127** 退出；`${NAME:-x}` 等带默认值的形态不受影响。

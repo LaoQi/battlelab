@@ -1,6 +1,7 @@
 package vbash
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,30 +25,27 @@ type Runner struct {
 	ConfigureCmd func(*exec.Cmd, CmdState)
 	CancelCmd    func(*exec.Cmd) error
 
-	expn          *expansion
-	jobs          *jobTable
-	fence         *Fence
-	bg            bool
-	inPipe        bool
-	ErrExit       bool
-	warnedFd      bool
-	subStatus     int
-	funcs         map[string]*funcDef
-	funcDepth     int
-	condDepth     int
-	exemptErrExit bool
-	loopNest      int
-	PipeFail      bool
-	XTrace        bool
+	expn      *expansion
+	jobs      *jobTable
+	fence     *Fence
+	bg        bool
+	inPipe    bool
+	ErrExit   bool
+	warnedFd  bool
+	subStatus int
+	funcs     map[string]*funcDef
+	funcDepth int
+	condDepth int
+	loopNest  int
+	PipeFail  bool
+	XTrace    bool
 	// NoClobber 是 `set -C`（noclobber）：`> 已存在文件` 失败，`>|` 与 `>>` 不受限。
-	NoClobber  bool
-	noArgvHost bool
+	NoClobber       bool
+	noArgvHost      bool
+	backgroundLocal bool
+	backgroundPID   func(int)
 
-	// procSubs 是本帧（一条简单命令）登记的进程替换实体，runCommand 的 defer 收摊；
-	// rootProcSubs 是脚本级实体（`exec > >(...)` 把 fd 留给 shell 的情形）。
-	procSubs       []*procSub
-	rootProcSubs   []*procSub
-	procSubPersist bool
+	procSubs []*procSub
 
 	// jobID 是本 runner 当前所在作业（一条管道）的 id，由 runPipeline 分配。
 	// 只用于让宿主把同一条管道的各段归进同一个进程组，不参与退出码、
@@ -116,19 +114,20 @@ func Run(ctx context.Context, src string, cfg Config) (ExecResult, error) {
 }
 
 type Config struct {
-	Dir          string
-	Home         string
-	Env          []string
-	Args         []string
-	Arg0         string
-	Stdout       io.Writer
-	Stderr       io.Writer
-	Stdin        io.Reader
-	ShellName    string
-	Handler      Handler
-	ConfigureCmd func(*exec.Cmd, CmdState)
-	CancelCmd    func(*exec.Cmd) error
-	Fence        *Fence
+	Dir             string
+	Home            string
+	Env             []string
+	Args            []string
+	Arg0            string
+	Stdout          io.Writer
+	Stderr          io.Writer
+	Stdin           io.Reader
+	ShellName       string
+	Handler         Handler
+	ConfigureCmd    func(*exec.Cmd, CmdState)
+	CancelCmd       func(*exec.Cmd) error
+	Fence           *Fence
+	BackgroundLocal bool
 	// NoArgvHost 关闭 argv 的宿主形态转换（F2 回退开关）。
 	// 零值 false = 开启转换：/d/x 等内部路径会翻成宿主形态再交给外部程序。
 	NoArgvHost bool
@@ -158,14 +157,15 @@ func NewRunner(ctx context.Context, cfg Config) *Runner {
 		name = defaultShellName
 	}
 	r := &Runner{
-		Env:          env,
-		Ctx:          ctx,
-		ShellName:    name,
-		Exec:         cfg.Handler,
-		ConfigureCmd: cfg.ConfigureCmd,
-		CancelCmd:    cfg.CancelCmd,
-		fence:        cfg.Fence,
-		noArgvHost:   cfg.NoArgvHost,
+		Env:             env,
+		Ctx:             ctx,
+		ShellName:       name,
+		Exec:            cfg.Handler,
+		ConfigureCmd:    cfg.ConfigureCmd,
+		CancelCmd:       cfg.CancelCmd,
+		fence:           cfg.Fence,
+		noArgvHost:      cfg.NoArgvHost,
+		backgroundLocal: cfg.BackgroundLocal,
 	}
 	out := cfg.Stdout
 	errw := cfg.Stderr
@@ -175,8 +175,8 @@ func NewRunner(ctx context.Context, cfg Config) *Runner {
 		// nil 会被 IO.bufferedInput 包成非 nil 的 *bufio.Reader，read 内建随后就读空指针 panic。
 		in = emptyReader()
 	}
-	r.IO = &IO{In: in, Out: out, Err: errw}
-	r.expn = &expansion{env: env, runs: r, io: r.IO}
+	r.IO = &IO{In: in, Out: out, Err: errw, defaultInput: map[int]bool{0: true}}
+	r.expn = &expansion{env: env, runs: r}
 	return r
 }
 
@@ -204,38 +204,58 @@ func (r *Runner) printWarnings(list *List, errw io.Writer) {
 	}
 }
 func (r *Runner) RunList(list *List) (int, error) {
-	r.initJobs()
-	r.printWarnings(list, r.IO.Err)
-	defer func() {
-		// 兜底：`cmd &` 这类不走 runCommand 帧的路径可能留下帧级实体，
-		// 脚本结束时一并收摊，避免 goroutine 与 FIFO 名字泄漏。
-		r.flushProcSubs()
-		r.flushRootProcSubs()
-	}()
-	code, err := r.runList(list, r.IO)
-	var exitReq ExitRequest
-	if err != nil && asExit(err, &exitReq) {
-		return exitReq.Code, nil
+	defer r.useIO(r.IO.clone())()
+	return r.runScope(func() (int, error) {
+		r.printWarnings(list, r.IO.Err)
+		return r.runList(list)
+	})
+}
+
+func (r *Runner) runScope(run func() (int, error)) (int, error) {
+	defer r.IO.release()
+	defer r.flushProcSubs()
+	code, err := run()
+	var exit ExitRequest
+	if errors.As(err, &exit) {
+		return exit.Code, nil
+	}
+	var ret ReturnRequest
+	if r.Env.inFunc && errors.As(err, &ret) {
+		return ret.Code, nil
 	}
 	return code, err
 }
 
+func (r *Runner) useIO(io *IO) func() {
+	old := r.IO
+	r.IO = io
+	return func() { r.IO = old }
+}
+
 func (r *Runner) branch(env *Env, io *IO) *Runner {
 	sub := &Runner{
-		Env:          env,
-		IO:           io,
-		ShellName:    r.ShellName,
-		Ctx:          r.Ctx,
-		Exec:         r.Exec,
-		ConfigureCmd: r.ConfigureCmd,
-		CancelCmd:    r.CancelCmd,
-		fence:        r.fence,
-		bg:           r.bg,
-		inPipe:       r.inPipe,
+		Env:             env,
+		IO:              io,
+		ShellName:       r.ShellName,
+		Ctx:             r.Ctx,
+		Verbose:         r.Verbose,
+		Exec:            r.Exec,
+		ConfigureCmd:    r.ConfigureCmd,
+		CancelCmd:       r.CancelCmd,
+		fence:           r.fence,
+		bg:              r.bg,
+		inPipe:          r.inPipe,
+		ErrExit:         r.ErrExit,
+		condDepth:       r.condDepth,
+		PipeFail:        r.PipeFail,
+		XTrace:          r.XTrace,
+		NoClobber:       r.NoClobber,
+		noArgvHost:      r.noArgvHost,
+		backgroundLocal: r.backgroundLocal,
+		funcDepth:       r.funcDepth,
+		funcs:           copyFuncs(r.funcs),
 	}
-	sub.expn = &expansion{env: env, runs: sub, io: io}
-	sub.funcDepth = r.funcDepth
-	sub.funcs = copyFuncs(r.funcs)
+	sub.expn = &expansion{env: env, runs: sub}
 	return sub
 }
 
@@ -250,91 +270,63 @@ func copyFuncs(funcs map[string]*funcDef) map[string]*funcDef {
 	return out
 }
 
-func (r *Runner) runList(list *List, io *IO) (int, error) {
+func (r *Runner) runList(list *List) (int, error) {
 	code := r.Env.Status()
 	for _, item := range list.Items {
 		if err := r.Ctx.Err(); err != nil {
 			return r.Env.Status(), err
 		}
-		var c int
 		var err error
 		if item.Sep == OpAmp {
-			c, err = r.runBackground(item.AndOr, io)
+			r.runBackground(item.AndOr)
 			code = 0
 		} else {
-			c, err = r.runAndOr(item.AndOr, io)
-			code = c
-		}
-		if err != nil {
-			return code, err
-		}
-		if item.Sep != OpAmp && len(item.AndOr.Pipes) == 1 {
-			if e := r.checkErrExit(); e != nil {
-				return code, e
-			}
-		}
-	}
-	r.Env.SetStatus(code)
-	return code, nil
-}
-
-func (r *Runner) runAndOr(and *AndOr, io *IO) (int, error) {
-	code := 0
-	var err error
-	skip := false
-	chain := len(and.Pipes) > 1
-	lastOp := OpNone
-	if chain {
-		lastOp = and.Pipes[len(and.Pipes)-2].Op
-	}
-	reached := false
-	for i, p := range and.Pipes {
-		if i > 0 {
-			switch and.Pipes[i-1].Op {
-			case OpAnd:
-				skip = code != 0
-			case OpOr:
-				skip = code == 0
-			default:
-				skip = false
-			}
-		}
-		if skip {
-			continue
-		}
-		if chain {
-			r.condDepth++
-		}
-		code, err = r.runPipeline(p.Pipeline, io)
-		if chain {
-			r.condDepth--
+			code, err = r.runAndOr(item.AndOr)
 		}
 		if err != nil {
 			return code, err
 		}
 		r.Env.SetStatus(code)
-		reached = i == len(and.Pipes)-1
 	}
-	if chain && reached && code != 0 && r.ErrExit && r.condDepth == 0 {
-		if lastOp != OpOr {
-			return code, ExitRequest{Code: code}
+	return code, nil
+}
+
+func (r *Runner) runAndOr(and *AndOr) (int, error) {
+	code := 0
+	for i, p := range and.Pipes {
+		if i > 0 {
+			op := and.Pipes[i-1].Op
+			if op == OpAnd && code != 0 || op == OpOr && code == 0 {
+				continue
+			}
+		}
+		run := func() (int, error) { return r.runPipeline(p.Pipeline) }
+		var err error
+		if i < len(and.Pipes)-1 || p.Pipeline.Bang {
+			code, err = r.inCondition(run)
+		} else {
+			code, err = run()
+		}
+		r.Env.SetStatus(code)
+		if err != nil {
+			return code, err
 		}
 	}
 	return code, nil
 }
 
-func (r *Runner) runPipeline(pl *Pipeline, io *IO) (int, error) {
-	// 一个作业 = 一条管道：整条管道共用一个 id。
+func (r *Runner) runPipeline(pl *Pipeline) (int, error) {
 	id := nextJobID()
 	r.jobID = id
 	if !pl.Timed {
-		return r.runPipelineBody(pl, io, id)
+		return r.runPipelineBody(pl, r.IO, id)
 	}
+	out := r.IO.Err
 	start := time.Now()
 	user0, sys0 := rusageNow()
-	code, err := r.runPipelineBody(pl, io, id)
+	code, err := r.runPipelineBody(pl, r.IO, id)
 	user1, sys1 := rusageNow()
-	r.reportTime(pl, io.Err, time.Since(start), user1-user0, sys1-sys0)
+	r.reportTime(pl, out, time.Since(start), user1-user0, sys1-sys0)
 	return code, err
 }
 
@@ -348,7 +340,7 @@ func (r *Runner) runPipelineBody(pl *Pipeline, io *IO, id uint32) (int, error) {
 		return code, nil
 	}
 	if len(pl.Commands) == 1 {
-		code, err := r.runCommand(pl.Commands[0], io)
+		code, err := r.runCommand(pl.Commands[0])
 		if pl.Bang && err == nil {
 			code = btoi(code == 0)
 			r.Env.SetStatus(code)
@@ -361,49 +353,37 @@ func (r *Runner) runPipelineBody(pl *Pipeline, io *IO, id uint32) (int, error) {
 	}
 	results := make([]result, len(pl.Commands))
 	var wg sync.WaitGroup
-	in := io.In
 	var pending *os.File
 	base := r.Env.Clone()
 	for i, cmd := range pl.Commands {
 		last := i == len(pl.Commands)-1
-		branch := r.branch(base.Clone(), io)
-		branch.jobID = id // 每段同一个作业 id；branch() 本身不复制它
-		// 非末尾段处在管道中间：只有末尾段才是「面对终端」的前台命令。
-		branch.inPipe = !last
 		childIO := io.clone()
-		childIO.In = in
 		consumed := pending
+		if consumed != nil {
+			childIO.withFile(0, consumed, true, false, nil)
+			childIO.stdinBound = true
+		}
 		if !last {
 			pr, pw, err := os.Pipe()
 			if err != nil {
-				if consumed != nil {
-					consumed.Close()
-				}
+				childIO.release()
 				wg.Wait()
 				return 1, err
 			}
-			childIO.Out = pw
+			childIO.withFile(1, pw, false, true, nil)
 			pending = pr
-			in = pr
+			branch := r.pipelineBranch(base.Clone(), childIO, id, false)
 			wg.Add(1)
 			idx := i
 			go func() {
 				defer wg.Done()
-				defer func() {
-					pw.Close()
-					if consumed != nil {
-						consumed.Close()
-					}
-				}()
-				code, runErr := branch.runCommand(cmd, childIO)
+				code, runErr := branch.runScope(func() (int, error) { return branch.runCommand(cmd) })
 				results[idx] = result{code: code, err: runErr}
 			}()
 			continue
 		}
-		code, runErr := branch.runCommand(cmd, childIO)
-		if consumed != nil {
-			consumed.Close()
-		}
+		branch := r.pipelineBranch(base.Clone(), childIO, id, true)
+		code, runErr := branch.runScope(func() (int, error) { return branch.runCommand(cmd) })
 		results[i] = result{code: code, err: runErr}
 	}
 	wg.Wait()
@@ -415,9 +395,9 @@ func (r *Runner) runPipelineBody(pl *Pipeline, io *IO, id uint32) (int, error) {
 	}
 	code := results[len(results)-1].code
 	if r.PipeFail {
-		for _, res := range results {
-			if res.code != 0 {
-				code = res.code
+		for i := len(results) - 1; i >= 0; i-- {
+			if results[i].code != 0 {
+				code = results[i].code
 				break
 			}
 		}
@@ -426,10 +406,17 @@ func (r *Runner) runPipelineBody(pl *Pipeline, io *IO, id uint32) (int, error) {
 		code = btoi(code == 0)
 	}
 	r.Env.SetStatus(code)
-	return code, nil
+	return r.checkErrExit(code, nil)
 }
 
-func (r *Runner) runCommand(cmd *Command, io *IO) (int, error) {
+func (r *Runner) pipelineBranch(env *Env, io *IO, id uint32, last bool) *Runner {
+	branch := r.branch(env, io)
+	branch.jobID = id
+	branch.inPipe = branch.inPipe || !last
+	return branch
+}
+
+func (r *Runner) runCommand(cmd *Command) (int, error) {
 	// 进程替换实体活到**本条简单命令**结束：帧内登记、帧内收摊，嵌套命令各管各的
 	// （`while read ...; do ...; done < <(cmd)` 的 producer 必须撑过整个循环体）。
 	outerSubs := r.procSubs
@@ -438,65 +425,43 @@ func (r *Runner) runCommand(cmd *Command, io *IO) (int, error) {
 		r.flushProcSubs()
 		r.procSubs = outerSubs
 	}()
-	if cmd.Compound != nil {
-		io2, cleanup, err := r.applyRedirects(cmd, io)
-		if err != nil {
-			if errors.Is(err, errRedirectFailed) {
-				r.Env.SetStatus(1)
-				return 1, nil
-			}
-			return 1, err
-		}
-		if cleanup != nil {
-			defer cleanup()
-		}
-		return r.runCompound(cmd.Compound, io2)
-	}
 	if cmd.Func != nil {
 		r.registerFunc(cmd.Func)
 		r.Env.SetStatus(0)
 		return 0, nil
 	}
-	if cmd.Group != nil {
-		io2, gcleanup, err := r.applyRedirects(cmd, io)
-		if err != nil {
-			if errors.Is(err, errRedirectFailed) {
-				r.Env.SetStatus(1)
-				return 1, nil
-			}
-			return 1, err
-		}
-		if gcleanup != nil {
-			defer gcleanup()
-		}
-		var code int
-		var gerr error
-		if cmd.GroupKind == GroupSubshell {
-			code, gerr = r.runSubshell(cmd.Group, io2)
-		} else {
-			code, gerr = r.runBraceGroup(cmd.Group, io2)
-		}
-		r.Env.SetStatus(code)
-		return code, gerr
-	}
 	if isExecCommand(cmd) {
-		return r.runExec(cmd, io)
+		return r.checkErrExit(r.runExec(cmd))
 	}
-	io, cleanup, err := r.applyRedirects(cmd, io)
+	io, cleanup, err := r.applyRedirects(cmd, r.IO)
 	if err != nil {
 		if errors.Is(err, errRedirectFailed) {
 			r.Env.SetStatus(1)
-			return 1, nil
+			return r.checkErrExit(1, nil)
 		}
 		return 1, err
 	}
 	if cleanup != nil {
 		defer cleanup()
 	}
+	if cmd.Compound != nil || cmd.Group != nil {
+		defer r.useIO(io)()
+		if cmd.Compound != nil {
+			return r.runCompound(cmd.Compound)
+		}
+		if cmd.GroupKind == GroupSubshell {
+			return r.checkErrExit(r.runSubshell(cmd.Group))
+		}
+		return r.runList(cmd.Group)
+	}
+	return r.checkErrExit(r.runSimple(cmd, io))
+}
+
+func (r *Runner) runSimple(cmd *Command, io *IO) (int, error) {
 	if len(cmd.Words) == 0 {
 		status := 0
 		for _, a := range cmd.Assigns {
-			code, err := r.assign(a, io)
+			code, err := r.assign(a)
 			if err != nil {
 				return 1, err
 			}
@@ -539,7 +504,22 @@ func (r *Runner) runCommand(cmd *Command, io *IO) (int, error) {
 }
 
 func (r *Runner) dispatch(argv []string, io *IO, pos Pos) (int, error) {
+	defer r.useIO(io)()
 	name := argv[0]
+	started := r.backgroundPID
+	if started != nil {
+		r.backgroundPID = nil
+		if err := r.Ctx.Err(); err != nil {
+			return 130, err
+		}
+		r.Ctx = context.WithoutCancel(r.Ctx)
+		for _, ps := range r.procSubs {
+			ps.stopParent()
+		}
+		if r.funcs[name] != nil || canBuiltin(name) {
+			started(0)
+		}
+	}
 	if code, ok, err := r.callFunc(name, argv, io, pos); ok {
 		return code, err
 	}
@@ -549,10 +529,10 @@ func (r *Runner) dispatch(argv []string, io *IO, pos Pos) (int, error) {
 			return code, err
 		}
 	}
-	return r.runExternal(argv, io, pos)
+	return r.runExternalWithStart(argv, io, pos, started)
 }
 
-func (r *Runner) assign(a Assign, io *IO) (int, error) {
+func (r *Runner) assign(a Assign) (int, error) {
 	hasSub := false
 	for _, seg := range a.Value.Segments {
 		if seg.Kind == SegCmdSub {
@@ -583,17 +563,19 @@ func (r *Runner) commandSubstitution(seg Segment) (string, error) {
 	if seg.Sub == nil {
 		return "", runtimeErrf(seg.Pos, "内部错误：命令替换段未经解析：%s", seg.Text)
 	}
-	var out strings.Builder
-	subIO := &IO{In: r.IO.In, Out: &out, Err: r.IO.Err}
+	var out bytes.Buffer
+	w := NewSyncWriter(&out)
+	subIO := r.IO.clone()
+	subIO.withWriter(1, w)
 	sub := r.branch(r.Env.Clone(), subIO)
-	code, err := sub.runList(seg.Sub, subIO)
+	sub.ErrExit = false
+	code, err := sub.runScope(func() (int, error) { return sub.runList(seg.Sub) })
 	if err != nil {
-		var exitReq ExitRequest
-		if !errors.As(err, &exitReq) {
-			return "", err
-		}
+		return "", err
 	}
 	r.subStatus = code
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	return strings.TrimRight(out.String(), "\n"), nil
 }
 

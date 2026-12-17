@@ -1,140 +1,59 @@
 package vbash
 
-import (
-	"context"
-	"errors"
-)
+import "context"
 
-func (r *Runner) runBackground(and *AndOr, io *IO) (int, error) {
+func (r *Runner) runBackground(and *AndOr) {
 	r.initJobs()
-	if single := backgroundCommand(and); single != nil && !asyncNeedsSubshell(r, single) {
-		if code, ok := r.startAsync(single, io, and.Pos); ok {
-			return code, nil
+	io := r.IO.clone()
+	if r.backgroundLocal {
+		for fd := range io.defaultInput {
+			io.withReader(fd, emptyReader())
 		}
 	}
-	sub := r.branch(r.Env.Clone(), io.clone())
-	sub.Ctx = backgroundCtx(r.Ctx)
+	if !io.stdinBound {
+		io.withReader(0, emptyReader())
+	}
+	sub := r.branch(r.Env.Clone(), io)
 	sub.bg = true
 	sub.initJobs()
-	j := r.jobs.addSynthetic()
-	go func() {
-		code, err := sub.runAndOr(and, io)
-		var exitReq ExitRequest
-		if err != nil && errors.As(err, &exitReq) {
-			code = exitReq.Code
+	j := &job{done: make(chan struct{})}
+	var ready chan int
+	if backgroundPIDCandidate(r, and) {
+		ready = make(chan int, 1)
+		if pid, ok := r.jobs.lastPid(); ok {
+			sub.jobs.prevPID = pid
 		}
+	} else {
+		sub.Ctx = context.WithoutCancel(r.Ctx)
+	}
+	go func() {
+		if ready != nil {
+			sub.backgroundPID = func(pid int) { ready <- pid }
+			defer close(ready)
+		}
+		code, _ := sub.runScope(func() (int, error) { return sub.runAndOr(and) })
 		j.finish(code)
 	}()
-	r.Env.SetStatus(0)
-	return 0, nil
+	if ready != nil {
+		j.pid = <-ready
+	}
+	r.jobs.add(j)
 }
 
-func backgroundCommand(and *AndOr) *Command {
+func backgroundPIDCandidate(r *Runner, and *AndOr) bool {
 	if len(and.Pipes) != 1 {
-		return nil
+		return false
 	}
 	pl := and.Pipes[0].Pipeline
 	if pl == nil || pl.Bang || pl.Timed || len(pl.Commands) != 1 {
-		return nil
+		return false
 	}
 	cmd := pl.Commands[0]
-	if cmd.Compound != nil || cmd.Func != nil || cmd.Group != nil || isExecCommand(cmd) {
-		return nil
-	}
-	return cmd
-}
-
-func asyncNeedsSubshell(r *Runner, cmd *Command) bool {
-	name := literalCommandName(cmd)
-	return name != "" && (canBuiltin(name) || r.funcs[name] != nil)
-}
-
-func literalCommandName(cmd *Command) string {
-	if len(cmd.Words) == 0 {
-		return ""
+	if cmd.Compound != nil || cmd.Func != nil || cmd.Group != nil || len(cmd.Words) == 0 || isExecCommand(cmd) {
+		return false
 	}
 	name, _ := cmd.Words[0].literal()
-	return name
-}
-
-func (r *Runner) startAsync(cmd *Command, io *IO, pos Pos) (int, bool) {
-	io2, cleanup, err := r.applyRedirects(cmd, io)
-	if err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
-		r.Env.SetStatus(1)
-		return 1, true
-	}
-	drop := func() {
-		if cleanup != nil {
-			cleanup()
-		}
-	}
-	if len(cmd.Words) == 0 {
-		drop()
-		env := r.Env.Clone()
-		savedEnv := r.Env
-		r.Env = env
-		defer func() { r.Env = savedEnv }()
-		for _, a := range cmd.Assigns {
-			if _, err := r.assign(a, io2); err != nil {
-				return 1, true
-			}
-		}
-		savedEnv.SetStatus(0)
-		return 0, true
-	}
-	argv, err := r.expn.expandWords(cmd.Words)
-	if err != nil {
-		drop()
-		return 1, true
-	}
-	if len(argv) == 0 {
-		drop()
-		r.Env.SetStatus(0)
-		return 0, true
-	}
-	env := r.Env
-	if len(cmd.Assigns) > 0 {
-		env = r.Env.Clone()
-		for _, a := range cmd.Assigns {
-			value, err := r.expn.expandToString(a.Value)
-			if err != nil {
-				drop()
-				return 1, true
-			}
-			env.SetExported(a.Name, value)
-		}
-	}
-	full, _, ok := r.resolveExternal(argv[0], io2, pos)
-	if !ok {
-		drop()
-		return 1, true
-	}
-	bgIO := io2.clone()
-	if io2.In == io.In {
-		bgIO.In = emptyReader()
-	}
-	sub := r.branch(env, bgIO)
-	// 这是 `&` 起的后台作业：标记下去，让 ConfigureCmd 知道不该授予终端。
-	sub.bg = true
-	execCmd := sub.newCmd(backgroundCtx(r.Ctx), full, argv, bgIO)
-	execCmd.Cancel = nil
-	execCmd.WaitDelay = 0
-	if err := execCmd.Start(); err != nil {
-		drop()
-		r.diagf(bgIO.Err, pos, "%s: %s", argv[0], errText(err))
-		return 1, true
-	}
-	j := r.jobs.add(execCmd.Process.Pid, execCmd)
-	r.fence.register(execCmd.Process.Pid, j.done)
-	go func() {
-		j.wait()
-		drop()
-	}()
-	r.Env.SetStatus(0)
-	return 0, true
+	return !canBuiltin(name) && r.funcs[name] == nil
 }
 
 func backgroundCtx(ctx context.Context) context.Context {

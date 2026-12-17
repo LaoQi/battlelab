@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os/exec"
 
@@ -45,9 +46,21 @@ func (inv Invocation) runBuiltin(ctx context.Context, script string, o RunOption
 	if cfg.Stdin == nil {
 		cfg.Stdin = emptyStdin()
 	}
-	_, err := vbash.RunScript(ctx, script, cfg)
-	return err
+	code, err := vbash.RunScript(ctx, script, cfg)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return scriptExitError(code)
+	}
+	return nil
 }
+
+type scriptExitError int
+
+func (e scriptExitError) Error() string { return fmt.Sprintf("exit status %d", e) }
+
+func (e scriptExitError) ExitCode() int { return int(e) }
 
 func (inv Invocation) runArgv(ctx context.Context, script string, o RunOptions) error {
 	if len(inv.Argv) == 0 {

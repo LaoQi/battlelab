@@ -32,7 +32,7 @@ tools/   标准工具集的门面：契约类型与常量（`Tool`/`ToolResult`/
          `Standard(ShellConfig, ImageConfig)` 装配标准集与顺序，`NewShellRuntime` 与进程级函数
          （`ProtectTerminalSignals`/`IsSessionHost`/`RunSessionHostIfRequested`）各一行转发；
          shell/ = run_shell（借出终端经注入的 Console 窄接口；`shell` 取值写 `vbash` 即走进程内解释器，无独立开关；
-         interactive 的外部命令由会话宿主进程承载，调用方入口须调 `RunSessionHostIfRequested`；
+         vbash 前台外部命令经本轮会话宿主，后台直接启动（见 `docs/shell-tool.md` §17）；调用方入口须调 `RunSessionHostIfRequested`；
          `ShellRuntime` 收拢 Resolve/围栏/旁路执行/引号/环境段/退出收割）；
          image/ = read_image 与图像原语（魔数识别、尺寸、裁剪、缩放、EXIF 方向）；
          builtin/ = get_time/get_env/calc；types/ = 工具契约

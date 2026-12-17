@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LaoQi/battlelab/vbash"
+	"golang.org/x/sys/unix"
 )
 
 // 作业进程组：一个作业（一条管道）共用一个进程组，作业运行期该组是终端前台组，
@@ -168,44 +169,96 @@ func TestVbashHostSIGINTKillsPipelineKeepsHost(t *testing.T) {
 	}
 }
 
-// 后台作业读终端：被 SIGTTIN **停住**（进程状态 T），不是立刻 EIO。
-// 这与文档「后台作业仍能打开 /dev/tty，差别只在读会被停住」一致。
-//
-// 后台作业写成**组**（`{ …; } &`）才经会话宿主：简单命令的 `&` 由 vbash 的
-// startAsync 在调用方进程里直接起，继承的是调用方的信号处置（SIGTTIN 被忽略，
-// 读终端立刻 EIO），不归宿主管。
-func TestVbashHostBackgroundReadStops(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "pid")
-	gotFile := filepath.Join(dir, "got")
+func TestVbashBackgroundStdinAndWait(t *testing.T) {
 	res := hostTool(t).run(context.Background(), request{
-		Command: "{ { sh -c 'echo $$ > " + pidFile + "; read x < /dev/tty; echo got > " + gotFile + "'; } & }; " +
-			"sleep 1; echo \"stat=$(ps -o stat= -p $(cat " + pidFile + "))\"",
-		TimeoutSec: 20,
+		Command: `sh -c 'read -r x || echo simple-eof; exit 7' & wait $!; echo status=$?;
+{ sh -c 'read -r x || echo compound-eof'; } & wait;
+{ read -r x || echo builtin-eof; } & wait;
+sh -c 'read -r x && echo "simple=$x"' <<< input & wait $!;
+{ sh -c 'read -r x && echo "compound=$x"'; } <<< input & wait;
+{ { read -r x && echo "outer=$x"; } & wait; } <<< input;
+printf 'input\n' | { { read -r x && echo "pipe=$x"; } & wait; };
+exec 8<&0; { read -ru 8 x || echo alias-eof; } & wait`,
+		TimeoutSec: 5,
 	})
-	// 无论断言成败都把被停住的后台进程收掉，免得它挂在这里等宿主退出。
-	t.Cleanup(func() {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			if pid, perr := strconv.Atoi(strings.TrimSpace(string(b))); perr == nil && pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+	want := "simple-eof\nstatus=7\ncompound-eof\nbuiltin-eof\nsimple=input\ncompound=input\nouter=input\npipe=input\nalias-eof"
+	if got := strings.TrimSpace(shellStdout(res)); got != want || res.ExitCode != 0 || res.Err != "" || res.TimedOut {
+		t.Fatalf("stdout=%q want %q; result=%+v", got, want, res)
+	}
+}
+
+func TestVbashBackgroundSurvivesHostClose(t *testing.T) {
+	for _, compound := range []bool{false, true} {
+		t.Run(fmt.Sprint(compound), func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "pid")
+			release := filepath.Join(dir, "release")
+			done := filepath.Join(dir, "done")
+			fence := vbash.NewFence()
+			t.Cleanup(func() { fence.Reap() })
+			tool := testVbashTool(t, func(cfg *Config) {
+				cfg.Console = nullConsole{}
+				cfg.Fence = fence
+			})
+			cmd := fmt.Sprintf("sh -c 'echo $$ > %s; while [ ! -f %s ]; do sleep 0.02; done; echo late; echo done > %s'",
+				pidFile, release, done)
+			tail := `echo "pid=$!"`
+			if compound {
+				cmd = "{ " + cmd + "; }"
+				tail = "echo compound"
 			}
-		}
-	})
-	got := shellStdout(res)
-	stat := ""
-	for _, line := range strings.Split(got, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "stat="); ok {
-			stat = strings.TrimSpace(v)
-		}
-	}
-	if stat == "" {
-		t.Fatalf("应报出后台进程状态：stdout=%q err=%q", got, res.Err)
-	}
-	if !strings.HasPrefix(stat, "T") {
-		t.Errorf("后台作业读 /dev/tty 应被 SIGTTIN 停住（状态 T），实际 stat=%q", stat)
-	}
-	if b, err := os.ReadFile(gotFile); err == nil && strings.Contains(string(b), "got") {
-		t.Errorf("读应被停住，不该拿到内容：%q", string(b))
+			first := tool.run(context.Background(), request{Command: cmd + " & " + tail, TimeoutSec: 10})
+			if first.ExitCode != 0 || first.Err != "" || first.TimedOut || first.Interrupted {
+				t.Fatalf("first result: %+v", first)
+			}
+			var pid int
+			for until := time.Now().Add(3 * time.Second); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+				b, _ := os.ReadFile(pidFile)
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+				if pid > 0 {
+					break
+				}
+			}
+			if pid <= 0 {
+				t.Fatal("background did not publish a PID")
+			}
+			if !compound && strings.TrimSpace(shellStdout(first)) != fmt.Sprintf("pid=%d", pid) {
+				t.Fatalf("$! does not match the background PID %d: %q", pid, shellStdout(first))
+			}
+			if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid {
+				t.Fatalf("background process group: got %d, %v; want %d", pgid, err, pid)
+			}
+			if sid, err := unix.Getsid(pid); err != nil {
+				t.Fatal(err)
+			} else if own, err := unix.Getsid(0); err != nil || sid != own {
+				t.Fatalf("background attached to tool session: got %d, caller session %d, %v", sid, own, err)
+			}
+			second := tool.run(context.Background(), request{Command: "echo next", TimeoutSec: 10})
+			if strings.TrimSpace(shellStdout(second)) != "next" {
+				t.Fatalf("second result: %+v", second)
+			}
+			if compound {
+				if got := fence.Reap(); got != 1 {
+					t.Fatalf("Reap cleaned %d groups, want 1", got)
+				}
+				if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+					t.Fatalf("background pid still exists after Reap: %v", err)
+				}
+				return
+			}
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for until := time.Now().Add(3 * time.Second); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+				if b, _ := os.ReadFile(done); string(b) == "done\n" {
+					if strings.TrimSpace(shellStdout(first)) != fmt.Sprintf("pid=%d", pid) {
+						t.Fatalf("late output changed sealed result: %q", shellStdout(first))
+					}
+					return
+				}
+			}
+			t.Fatal("background did not produce output after the next tool call")
+		})
 	}
 }
 

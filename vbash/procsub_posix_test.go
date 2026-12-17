@@ -171,3 +171,61 @@ func TestProcSubGluedWordRejected(t *testing.T) {
 		}
 	}
 }
+func TestProcSubLastFDAliasReleasesConsumer(t *testing.T) {
+	got := runProcSub(t, t.TempDir(), `exec 3> >({ while read -r line; do echo "$line"; done; echo EOF; }) 4>&3; exec 3>&-; echo alias >&4; exec 4>&-; echo after`)
+	if got.code != 0 || got.stdout != "alias\nEOF\nafter\n" || got.stderr != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestFailedExecReleasesProcSub(t *testing.T) {
+	got := runProcSub(t, t.TempDir(), `exec 3> >({ while read -r line; do echo "$line"; done; echo EOF; }) 4>&9; echo status=$?`)
+	if got.code != 0 || got.stdout != "EOF\nstatus=1\n" || !strings.Contains(got.stderr, "Bad file descriptor") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestProcSubKeepsInheritedFDs(t *testing.T) {
+	got := runProcSub(t, t.TempDir(), `exec 3> >(cat); exec 4> >(cat >&3); exec 3>&-; echo chained >&4; exec 4>&-; echo after`)
+	if got.code != 0 || got.stdout != "chained\nafter\n" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", got.code, got.stdout, got.stderr)
+	}
+}
+func TestBackgroundKeepsProcSubAcrossScopeExit(t *testing.T) {
+	t.Cleanup(func() { assertNoProcSubFifo(t) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	resume, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resume.Close()
+	defer writer.Close()
+	var out safeBuf
+	r := NewRunner(ctx, Config{Dir: t.TempDir(), Stdout: &out})
+	r.IO.withReader(7, resume)
+	list, err := Parse(`exec 3> >({ while read -r line; do echo "$line"; done; echo EOF; }); { read -r -u 7 ready; echo background >&3; } &`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, err := r.RunList(list); code != 0 || err != nil {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	cancel()
+	if _, err := writer.WriteString("go\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range r.jobs.pending() {
+		select {
+		case <-j.done:
+			if j.code != 0 {
+				t.Errorf("job code=%d", j.code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("background did not finish")
+		}
+	}
+	if got := out.String(); got != "background\nEOF\n" {
+		t.Errorf("stdout=%q", got)
+	}
+}

@@ -1,43 +1,21 @@
 package vbash
 
 import (
-	"io"
 	"os"
 	"strings"
 )
-
-type redirectCleanup struct {
-	files []*os.File
-}
-
-func (c *redirectCleanup) close() {
-	for _, f := range c.files {
-		f.Close()
-	}
-}
 
 func (r *Runner) applyExecRedirects(cmd *Command) error {
 	if len(cmd.Redirs) == 0 {
 		return nil
 	}
-	cl := &redirectCleanup{}
-	// `exec > >(cmd)`：fd 留给 shell，内层 producer 的寿命也就到脚本结束，
-	// 不能跟着本条命令的帧收摊（否则 tee/cat 会在后续命令写入之前就被收掉）。
-	r.procSubPersist = true
-	defer func() { r.procSubPersist = false }()
-	for _, redir := range cmd.Redirs {
-		if err := r.applyRedirect(r.IO, redir, cl); err != nil {
-			return err
-		}
+	target, cleanup, err := r.applyRedirects(cmd, r.IO)
+	if err != nil {
+		return err
 	}
-	// `exec > >(cmd)` 打开的 FIFO 写端由 shell 持有（不进 cl，fd 要留给后续命令）：
-	// 把它交给实体，脚本结束时先关它，内层才拿到干净的 EOF 自行退出。
-	for _, f := range cl.files {
-		for _, ps := range r.rootProcSubs {
-			if ps.out && ps.path == f.Name() {
-				ps.adoptShellWriter(f)
-			}
-		}
+	defer cleanup()
+	for fd := range target.mask {
+		r.IO.persistFD(fd, target)
 	}
 	return nil
 }
@@ -52,17 +30,18 @@ func (r *Runner) applyRedirectList(redirs []*Redirect, base *IO) (*IO, func(), e
 		return base, nil, nil
 	}
 	io := base.clone()
-	cl := &redirectCleanup{}
+	io.overlay = base
+	io.mask = make(map[int]bool, len(redirs))
 	for _, redir := range redirs {
-		if err := r.applyRedirect(io, redir, cl); err != nil {
-			cl.close()
+		if err := r.applyRedirect(io, redir); err != nil {
+			io.release()
 			return nil, nil, err
 		}
 	}
-	return io, cl.close, nil
+	return io, io.release, nil
 }
 
-func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) error {
+func (r *Runner) applyRedirect(io *IO, redir *Redirect) error {
 	fd := redir.Fd
 	if fd == DefaultFd {
 		switch redir.Op {
@@ -72,6 +51,14 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			fd = -2
 		default:
 			fd = 1
+		}
+	}
+	if redir.Op == OpAndGreat || redir.Op == OpAndDGreat {
+		io.mask[1], io.mask[2] = true, true
+	} else {
+		io.mask[fd] = true
+		if fd == 0 {
+			io.stdinBound = true
 		}
 	}
 	if redir.Op == OpDLessLess {
@@ -114,14 +101,13 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			io.withWriter(2, devNull())
 			return nil
 		}
-		f, err := os.OpenFile(r.hostPath(target), flags, 0o666)
+		f, err := r.openRedirect(target, flags)
 		if err != nil {
 			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 			return errRedirectFailed
 		}
-		cl.files = append(cl.files, f)
-		io.withWriter(1, f)
-		io.withWriter(2, f)
+		io.withFile(1, f, false, true, r.procSubForPath(f.Name()))
+		io.copyFD(2, io, 1)
 		return nil
 	case OpGreatAmp, OpLessAmp:
 		if target == "-" {
@@ -134,20 +120,20 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 		}
 		if n, ok := numericName(target); ok {
 			if redir.Op == OpLessAmp {
-				src, found := io.reader(n)
+				_, found := io.reader(n)
 				if !found {
 					r.diagf(r.IO.Err, redir.Pos, "%s: Bad file descriptor", target)
 					return errRedirectFailed
 				}
-				io.withReader(fd, src)
+				io.copyFD(fd, io, n)
 				return nil
 			}
-			src, found := io.writer(n)
+			_, found := io.writer(n)
 			if !found {
 				r.diagf(r.IO.Err, redir.Pos, "%s: Bad file descriptor", target)
 				return errRedirectFailed
 			}
-			io.withWriter(fd, src)
+			io.copyFD(fd, io, n)
 			return nil
 		}
 		// 非数字目标：bash 按方向把词当文件名打开（`<&file` 读、`>&file` 写）。
@@ -157,17 +143,15 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 				r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 				return errRedirectFailed
 			}
-			cl.files = append(cl.files, f)
-			io.withReader(fd, f)
+			io.withFile(fd, f, true, false, r.procSubForPath(f.Name()))
 			return nil
 		}
-		f, err := os.OpenFile(r.hostPath(target), os.O_CREATE|os.O_WRONLY, 0o666)
+		f, err := r.openRedirect(target, os.O_CREATE|os.O_WRONLY)
 		if err != nil {
 			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 			return errRedirectFailed
 		}
-		cl.files = append(cl.files, f)
-		io.withWriter(fd, f)
+		io.withFile(fd, f, false, true, r.procSubForPath(f.Name()))
 		return nil
 	case OpLess:
 		if isDevNull(target) {
@@ -179,8 +163,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 			return errRedirectFailed
 		}
-		cl.files = append(cl.files, f)
-		io.withReader(fd, f)
+		io.withFile(fd, f, true, false, r.procSubForPath(f.Name()))
 		return nil
 	case OpDLess, OpDLessDash:
 		body := target
@@ -197,8 +180,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 		// `<>` 同时读写同一文件：不截断，读端与写端指向同一个 *os.File（共享偏移，
 		// 与 bash 一样「先读后写」在同一位置上交替）。
 		if isDevNull(target) {
-			io.withReader(fd, emptyReader())
-			io.withWriter(fd, devNull())
+			io.setFD(fd, emptyReader(), devNull(), true, false, nil)
 			return nil
 		}
 		f, err := os.OpenFile(r.hostPath(target), os.O_CREATE|os.O_RDWR, 0o666)
@@ -206,9 +188,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 			return errRedirectFailed
 		}
-		cl.files = append(cl.files, f)
-		io.withReader(fd, f)
-		io.withWriter(fd, f)
+		io.withFile(fd, f, true, true, r.procSubForPath(f.Name()))
 		return nil
 	case OpGreat, OpDGreat, OpClobber:
 		flags := os.O_CREATE | os.O_WRONLY
@@ -227,7 +207,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			io.withWriter(fd, devNull())
 			return nil
 		}
-		f, err := os.OpenFile(r.hostPath(target), flags, 0o666)
+		f, err := r.openRedirect(target, flags)
 		if err != nil {
 			if r.NoClobber && os.IsExist(err) {
 				r.diagf(r.IO.Err, redir.Pos, "%s: cannot overwrite existing file", target)
@@ -236,8 +216,7 @@ func (r *Runner) applyRedirect(io *IO, redir *Redirect, cl *redirectCleanup) err
 			r.diagf(r.IO.Err, redir.Pos, "%s: %s", target, errText(err))
 			return errRedirectFailed
 		}
-		cl.files = append(cl.files, f)
-		io.withWriter(fd, f)
+		io.withFile(fd, f, false, true, r.procSubForPath(f.Name()))
 		return nil
 	}
 	return runtimeErrf(redir.Pos, "不支持的重定向 %s", redir.Op.String())
@@ -294,5 +273,3 @@ func errText(err error) string {
 }
 
 var errRedirectFailed = runtimeErrf(Pos{}, "redirect failed")
-
-var _ = io.Discard

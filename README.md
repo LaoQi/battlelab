@@ -41,7 +41,7 @@ tanya 与 ivan 共用的 agent 核心库：回合循环、LLM 双协议（chat /
 `vbash` 让同一段 bash 命令在 Linux、macOS、Windows 上按同一套语法执行：解释器在进程内完成词法、展开、内建与重定向，首词不是内建的外部程序仍透传给宿主。它不复刻 bash/coreutils，也不以性能为目标——价值是**跨平台用法一致**与**可控失败**：不支持的构造立即报错（带位置），不静默回落系统 shell。
 
 - 开关就是 `shell` 配置项的取值：写 `vbash` 与 `bash`/`zsh`/`pwsh` 同级，没有独立布尔开关；库不设默认，`tanya` 默认写 `vbash`，`ivan` 由 `IVAN_SHELL` 指定。
-- 启用时须注入 `Environ`（解释器不读 `os.Environ`）；`interactive: true` 仍由解释器执行，外部命令经独立会话宿主承载（POSIX 上仍能打开 `/dev/tty`）。
+- 启用时须注入 `Environ`（解释器不读 `os.Environ`）；`interactive: true` 仍由解释器执行，前台外部命令经独立会话宿主承载（POSIX 上仍能打开本轮虚拟 `/dev/tty`）。
 - 三平台分片已实现；基准目前只在 Linux 上跑过，darwin/windows 由 `make cross` 保证编译与 vet。
 - 入门、能力边界与文档导航见 [docs/vbash-intro.md](docs/vbash-intro.md)。
 
@@ -79,7 +79,7 @@ tanya 与 ivan 共用的 agent 核心库：回合循环、LLM 双协议（chat /
 `run_shell` 实例级串行。无终端的前台不注入 `Console`，`interactive` 恒报不可用。有终端时两套路径：
 
 - 真实 shell：`interactive` 借出 pty 直通（`LendFull`）；普通命令借 `LendStdin` 只为终端锚点。
-- `vbash`：普通与 `interactive` 同一条执行路径，外部命令一律交独立会话宿主（POSIX 上自建虚拟 pty），`interactive` 只决定虚拟 tty 是否与真实终端双向泵接。
+- `vbash`：普通与 `interactive` 同一条执行路径，前台外部命令走独立会话宿主，后台外部命令由调用方直接启动、可跨轮运行。`interactive` 只决定虚拟 tty 是否与真实终端双向泵接。
 
 超时击杀有宽限，归还时锚点跟随；真实 shell 借不出终端**明确报错，不静默降级**。
 

@@ -422,20 +422,15 @@ func (p *parser) parseList(ctx parseCtx) (*List, error) {
 			}
 			return list, nil
 		}
-		if text, ok := plainText(tok); ok && text == "}" && ctx == ctxBrace {
-			return list, nil
-		}
-		if isOp(tok, OpRParen) {
-			if ctx == ctxSubshell {
-				return list, nil
+		text, plain := plainText(tok)
+		if p.atStop(tok) || (ctx == ctxBrace && plain && text == "}") || (ctx == ctxSubshell && isOp(tok, OpRParen)) {
+			if len(list.Items) == 0 {
+				return nil, p.unexpected(tok)
 			}
-			return nil, p.unexpected(tok)
-		}
-		if isOp(tok, OpSemi, OpAmp, OpAnd, OpOr, OpPipe, OpDSemi) {
-			return nil, p.unexpected(tok)
-		}
-		if p.atStop(tok) {
 			return list, nil
+		}
+		if isOp(tok, OpRParen, OpSemi, OpAmp, OpAnd, OpOr, OpPipe, OpDSemi) {
+			return nil, p.unexpected(tok)
 		}
 		item, err := p.parseAndOr(ctx)
 		if err != nil {

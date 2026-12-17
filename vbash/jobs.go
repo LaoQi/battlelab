@@ -1,77 +1,53 @@
 package vbash
 
 import (
-	"errors"
-	"os/exec"
+	"context"
 	"sync"
 )
 
 type job struct {
-	pid       int
-	cmd       *exec.Cmd
-	done      chan struct{}
-	once      sync.Once
-	code      int
-	consumed  bool
-	synthetic bool
+	pid      int
+	done     chan struct{}
+	code     int
+	consumed bool
 }
 
 func (j *job) finish(code int) {
-	j.once.Do(func() {
-		j.code = code
-		close(j.done)
-	})
+	j.code = code
+	close(j.done)
 }
 
-func (j *job) wait() { j.finish(jobExitCode(j.cmd.Wait())) }
-
-func (j *job) status() (int, bool) {
+func (j *job) wait(ctx context.Context) (int, error) {
 	select {
+	case <-ctx.Done():
+		return 130, ctx.Err()
 	case <-j.done:
-		return j.code, true
-	default:
-		return 0, false
+		if err := ctx.Err(); err != nil {
+			return 130, err
+		}
+		return j.code, nil
 	}
-}
-
-func jobExitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return plat.ExitCode(exitErr)
-	}
-	return 1
 }
 
 type jobTable struct {
-	mu    sync.Mutex
-	items []*job
-	prev  *job
-	sub   map[int]*job
+	mu      sync.Mutex
+	items   []*job
+	prevPID int
+	sub     map[int]*job
 }
 
 func newJobTable() *jobTable {
 	return &jobTable{sub: map[int]*job{}}
 }
 
-func (t *jobTable) add(pid int, cmd *exec.Cmd) *job {
+func (t *jobTable) add(j *job) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	j := &job{pid: pid, cmd: cmd, done: make(chan struct{})}
 	t.items = append(t.items, j)
-	t.sub[pid] = j
-	t.prev = j
-	return j
-}
-
-func (t *jobTable) addSynthetic() *job {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	j := &job{done: make(chan struct{}), synthetic: true}
-	t.items = append(t.items, j)
-	return j
+	if j.pid != 0 {
+		t.sub[j.pid] = j
+		t.prevPID = j.pid
+	}
 }
 
 func (t *jobTable) pending() []*job {
@@ -95,17 +71,16 @@ func (t *jobTable) byPid(pid int) *job {
 func (t *jobTable) lastPid() (int, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.prev == nil {
-		return 0, false
-	}
-	return t.prev.pid, true
+	return t.prevPID, t.prevPID != 0
 }
 
 func (t *jobTable) consume(j *job) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	j.consumed = true
-	delete(t.sub, j.pid)
+	if t.sub[j.pid] == j {
+		delete(t.sub, j.pid)
+	}
 }
 
 func (r *Runner) initJobs() {

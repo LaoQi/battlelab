@@ -34,19 +34,19 @@ func (e *loopControl) Error() string {
 	return "continue"
 }
 
-func (r *Runner) runCompound(c *Compound, io *IO) (int, error) {
+func (r *Runner) runCompound(c *Compound) (int, error) {
 	switch c.Kind {
 	case CompoundFor:
-		return r.runFor(c, io)
+		return r.runFor(c)
 	case CompoundWhile, CompoundUntil:
-		return r.runWhile(c, io)
+		return r.runWhile(c)
 	case CompoundIf:
-		return r.runIf(c, io)
+		return r.runIf(c)
 	}
 	return 1, runtimeErrf(c.Pos, "不支持的复合命令")
 }
 
-func (r *Runner) runFor(c *Compound, io *IO) (int, error) {
+func (r *Runner) runFor(c *Compound) (int, error) {
 	var items []string
 	if c.NoIn {
 		items = append(items, r.Env.Args()...)
@@ -57,7 +57,7 @@ func (r *Runner) runFor(c *Compound, io *IO) (int, error) {
 		}
 		items = expanded
 	}
-	return r.runLoopBody(c, items, io)
+	return r.runLoopBody(c, items)
 }
 
 func (r *Runner) wordListToItems(words []Word, c *Compound) ([]string, error) {
@@ -79,12 +79,12 @@ func (r *Runner) wordListToItems(words []Word, c *Compound) ([]string, error) {
 	return items, nil
 }
 
-func (r *Runner) runLoopBody(c *Compound, items []string, io *IO) (int, error) {
+func (r *Runner) runLoopBody(c *Compound, items []string) (int, error) {
 	defer r.enterLoop()()
 	status := 0
 	for _, item := range items {
 		r.Env.Set(c.Name, item, false)
-		code, err := r.runList(c.Body, io)
+		code, err := r.runList(c.Body)
 		if err != nil {
 			sig, rest := isLoopSignal(err)
 			switch sig {
@@ -108,11 +108,11 @@ func (r *Runner) runLoopBody(c *Compound, items []string, io *IO) (int, error) {
 	return status, nil
 }
 
-func (r *Runner) runWhile(c *Compound, io *IO) (int, error) {
+func (r *Runner) runWhile(c *Compound) (int, error) {
 	defer r.enterLoop()()
 	status := 0
 	for {
-		code, err := r.inCondition(func() (int, error) { return r.runList(c.Cond, io) })
+		code, err := r.inCondition(func() (int, error) { return r.runList(c.Cond) })
 		if err != nil {
 			return code, err
 		}
@@ -123,7 +123,7 @@ func (r *Runner) runWhile(c *Compound, io *IO) (int, error) {
 		if !ok {
 			break
 		}
-		code, err = r.runList(c.Body, io)
+		code, err = r.runList(c.Body)
 		if err != nil {
 			sig, rest := isLoopSignal(err)
 			switch sig {
@@ -146,25 +146,25 @@ func (r *Runner) runWhile(c *Compound, io *IO) (int, error) {
 	return status, nil
 }
 
-func (r *Runner) runIf(c *Compound, io *IO) (int, error) {
-	code, err := r.inCondition(func() (int, error) { return r.runList(c.Cond, io) })
+func (r *Runner) runIf(c *Compound) (int, error) {
+	code, err := r.inCondition(func() (int, error) { return r.runList(c.Cond) })
 	if err != nil {
 		return code, err
 	}
 	if code == 0 {
-		return r.runList(c.Body, io)
+		return r.runList(c.Body)
 	}
 	for _, clause := range c.Elifs {
-		code, err := r.inCondition(func() (int, error) { return r.runList(clause.Cond, io) })
+		code, err := r.inCondition(func() (int, error) { return r.runList(clause.Cond) })
 		if err != nil {
 			return code, err
 		}
 		if code == 0 {
-			return r.runList(clause.Body, io)
+			return r.runList(clause.Body)
 		}
 	}
 	if c.Else != nil {
-		return r.runList(c.Else, io)
+		return r.runList(c.Else)
 	}
 	r.Env.SetStatus(0)
 	return 0, nil

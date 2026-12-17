@@ -3,12 +3,15 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LaoQi/battlelab/vbash"
 )
 
 func TestRunBuiltinExecutesScript(t *testing.T) {
@@ -59,14 +62,35 @@ func TestRunBuiltinUsesDirAndEnv(t *testing.T) {
 	}
 }
 
+func TestRunBuiltinReportsExitStatus(t *testing.T) {
+	inv := Invocation{Name: BuiltinShellName, Kind: KindPosix, Builtin: true}
+	for script, want := range map[string]int{"false": 1, "exit 17": 17, "set -e; false; :": 1} {
+		err := inv.Run(context.Background(), script, RunOptions{})
+		var status interface{ ExitCode() int }
+		if !errors.As(err, &status) || status.ExitCode() != want {
+			t.Errorf("%q: err=%v, want exit status %d", script, err, want)
+		}
+	}
+}
+
+func TestRunBuiltinPreservesSyntaxError(t *testing.T) {
+	inv := Invocation{Name: BuiltinShellName, Kind: KindPosix, Builtin: true}
+	var out, stderr bytes.Buffer
+	err := inv.Run(context.Background(), "echo must-not-run; if then :; fi", RunOptions{Stdout: &out, Stderr: &stderr})
+	var syntax *vbash.SyntaxError
+	if !errors.As(err, &syntax) || syntax.Token != "then" || out.Len() != 0 || stderr.Len() == 0 {
+		t.Fatalf("err=%v stdout=%q stderr=%q", err, out.String(), stderr.String())
+	}
+}
+
 func TestRunBuiltinHonorsContext(t *testing.T) {
 	inv := Invocation{Name: BuiltinShellName, Kind: KindPosix, Builtin: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	var out bytes.Buffer
 	err := inv.Run(ctx, "while true; do :; done", RunOptions{Stdout: &out})
-	if err == nil {
-		t.Fatal("取消后应返回错误，避免旁路执行永不返回")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("超时应保留 context.DeadlineExceeded，得到 %v", err)
 	}
 }
 

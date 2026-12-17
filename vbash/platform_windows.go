@@ -7,6 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 const statusControlCExit = 0xC000013A
@@ -30,6 +33,11 @@ var plat = fillPlatform(platformOps{
 	DriveOf:      windowsDriveOf,
 	SignalName:   windowsSignalName,
 	ExitCode:     windowsExitCode,
+	SetProcessGroup: func(cmd *exec.Cmd, background bool) {
+		if background {
+			cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+		}
+	},
 	// 进程替换：Windows 没有 FIFO（`syscall.Mkfifo` 不存在），也没有能被
 	// msys coreutils 与原生工具共同按名字打开的「名字→流」形态。故 Mkfifo 留 nil，
 	// `<(...)`/`>(...)` 在本平台直接报 UnsupportedError（显式失败，不做普通文件降级）。

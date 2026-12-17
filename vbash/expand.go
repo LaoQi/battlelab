@@ -7,7 +7,6 @@ import (
 type expansion struct {
 	env  *Env
 	runs *Runner
-	io   *IO
 }
 
 func (x *expansion) commandSubstitution(seg Segment) (string, error) {
