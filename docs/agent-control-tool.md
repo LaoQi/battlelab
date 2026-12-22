@@ -312,6 +312,7 @@ type ControlKey struct {
 2. **闸门按值自行判定方向**：库不解释 `value` 语义。只拦一个方向的写法是「目标方向 return nil 放行，另一方向做确认」（tanya 的 plan 键即如此：开启不拦、关闭需确认）。
 3. **`Guard` 可以只依赖宿主状态**：`Read`/`Write`/`Guard` 都拿到 `*Agent`，宿主可读历史（如「本回合是否已问过」落在宿主自有状态里）。
 4. **不静默忽略**：宿主想拒绝某种取值就直接返回 error——`Invoke` 不会把闸门失败降级为成功文本（与 §5 的「只读 key 不得静默忽略」同原则）。
+5. **`Write` 可写历史事实行**：在工具轮内调 `AppendNotice` 会排队到本轮全部 tool 结果之后补写（顺序为 `assistant(tool_calls) → tool → 事实行`，见 `agent-hooks.md` §4），不会切断工具调用与结果。
 
 **边界**：外部键不参与内置的 `agentWritableKeys`（该常量只用于无外部键时的默认文案）；`configTarget` 不是 `*Agent` 时（库被非 agent 的宿主装配）外部键不注入——`Read`/`Write` 拿不到 `*Agent` 就没有意义。
 

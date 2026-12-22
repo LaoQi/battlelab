@@ -63,7 +63,7 @@ func WithHooks(hooks ...Hook) Option   // 仅 New 生效；多次调用累加
 - **可阻塞**：库不加超时、不做看门狗；钩子内耗时完全由调用方负责（要限时自己 `select ctx.Done()`）
 - **不得 panic 逃逸**：库不做 `recover`（与 `EventSink` 同一约定）
 - 钩子内**不得**调用会撕碎回合假设的方法：`NewSession`/`LoadSession`/`AdoptSession`/`Fork`/`SwitchWorkspace`/`SetModel`/`FreezeSession`。库不拦（`FromContext(ctx)` 就能拿到完整实例，类型上封不住），属约定
-- 注入内容（`AppendNotice` 等）不需要额外保存：各方法自带落盘，下一轮构造请求时自然带上
+- 注入内容（`AppendNotice` 等）不需要额外保存：各方法自带落盘，下一轮构造请求时自然带上。工具调用轮内（从带 `tool_calls` 的 assistant 消息入历史到该轮 tool 结果全部追加之间）的 `AppendNotice` 会排队，等 tool 结果之后补写并随该轮一起落盘，不插进 `assistant(tool_calls)` 与 `tool` 消息之间
 - 回合开始钩子在 ctx 已取消时仍会被调用（`BeforeTurn` 在 `Ask` 入口，库此处不判 ctx）；`BeforeRequest` 之前库会先判 `ctx.Err()` 并直接返回取消错误，故已取消的回合不会触发请求前钩子
 
 ## 5 入参
@@ -97,6 +97,6 @@ type SaveInfo struct    { Session string; Messages int; Err error }
 ## 7 不做
 
 - 无返回值、无 `Stop`/`Skip` 之类控制决定：中止回合走 `Ask` 的 `ctx`，转段走 `RequestHandoff`
-- 不校验钩子的写入行为、不做回合内注入防护（文档划线，调用方自负）
+- 不校验钩子的其它写入行为（删改历史、越过回合假设等）：库只保证 `AppendNotice` 在工具轮内的消息顺序（排到 tool 结果之后），其余回合内注入的后果调用方自负
 - 不做运行期注册/注销、不做钩子顺序配置
 - 不替代 `EventSink`：高频增量（content/reasoning delta）仍走事件

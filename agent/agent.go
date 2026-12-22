@@ -27,6 +27,8 @@ type Agent struct {
 	handoffPend  *pendingHandoff
 	lastHandoff  *Handoff
 	turning      bool
+	toolRound    bool
+	noticeQueue  []string
 	attachOps    AttachOps
 	controlKeys  []ControlKey
 	hooks        *hookSet
@@ -269,9 +271,25 @@ func (a *Agent) FreezeSession()   { a.store.held = true }
 func (a *Agent) UnfreezeSession() { a.store.held = false }
 
 // AppendNotice 追加一条 user 事实行并落盘（接管事实、接管未成立等）。
+// 工具调用轮内调用时排队，等该轮工具结果全部入历史后补写，避免夹在 assistant(tool_calls) 与 tool 消息之间。
 func (a *Agent) AppendNotice(text string) error {
+	if a.toolRound {
+		a.noticeQueue = append(a.noticeQueue, text)
+		return nil
+	}
 	a.history = append(a.history, Message{Role: "user", Content: text})
 	return a.save()
+}
+
+func (a *Agent) flushToolRound() {
+	if !a.toolRound {
+		return
+	}
+	a.toolRound = false
+	for _, text := range a.noticeQueue {
+		a.history = append(a.history, Message{Role: "user", Content: text})
+	}
+	a.noticeQueue = nil
 }
 
 func (a *Agent) ListSessions() ([]SessionInfo, error) { return a.store.list() }
@@ -430,6 +448,10 @@ func (a *Agent) ask(ctx context.Context, sink EventSink, rollback, producedFrom 
 }
 
 func (a *Agent) runTurn(ctx context.Context, sink EventSink) error {
+	defer func() {
+		a.toolRound = false
+		a.noticeQueue = nil
+	}()
 	for turn := 0; ; turn++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -460,6 +482,9 @@ func (a *Agent) runTurn(ctx context.Context, sink EventSink) error {
 		}
 		resp.TS = start.UnixMilli()
 		a.history = append(a.history, *resp)
+		if len(resp.ToolCalls) > 0 {
+			a.toolRound = true
+		}
 		if resp.Usage != nil {
 			a.stats.record(resp.Usage)
 		}
@@ -498,6 +523,7 @@ func (a *Agent) runTurn(ctx context.Context, sink EventSink) error {
 				Images:  roundImages,
 			})
 		}
+		a.flushToolRound()
 		if err := a.save(); err != nil {
 			return err
 		}

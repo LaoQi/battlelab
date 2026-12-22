@@ -1,3 +1,15 @@
+## 2026-12-22 fix(agent): 工具轮内 `AppendNotice` 延后到 tool 结果之后
+
+**起因**：模型在回合内调 `agent_custom set plan=on` 时，plan 键的 `Write` 直接 `AppendNotice`，事实行被插进 `assistant(tool_calls)` 与对应 `tool` 结果之间（`user` 夹在中间）。下一次请求原样外发，DeepSeek 官方 API 等严格上游报 400 `No tool output found for tool call call_…`。关闭 plan 的确认路径以及 `AfterTool` 钩子调 `AppendNotice` 同样会踩中。
+
+**改法**：
+
+- `agent/agent.go`：`runTurn` 在响应带 `tool_calls` 时置工具轮窗口（到该轮全部 `tool` 消息与附图说明追加完为止），回合出口 `flushToolRound` 把排队的事实行按序补到 tool 结果之后，随该轮一次 `save()` 落盘；异常退出由 `defer` 清空队列。窗口外的 `AppendNotice` 行为不变（`BeforeRequest` 等照旧当场写并落盘）。
+- 既有历史不做修复/迁移（按用户口径）：此前已写坏的会话文件不自动整理。
+- 文档：`docs/agent-hooks.md` §4/§7、`docs/agent-control-tool.md` §20 写明工具轮内的顺序契约。
+
+**验证**：`agent/notice_order_test.go`（外部键 `Write` 与 `AfterTool` 钩子两条路径：请求报文里 `assistant(tool_calls)` 后必须紧跟对应 `tool` 消息，事实行排在 tool 结果之后）；后续全量构建、vet、测试、竞态与 `make cross`。
+
 ## 2026-12-18 fix(vbash): 统一执行作用域、fd 与后台生命周期
 
 - 管道、子 shell、命令替换和后台分支使用各自的有效 IO；`exit` 只结束当前作用域。`pipefail` 取最右非零段，`errexit` 按条件上下文判定，命令替换默认关闭它。
