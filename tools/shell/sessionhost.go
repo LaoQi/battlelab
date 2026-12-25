@@ -207,6 +207,12 @@ func startSessionHost() (*sessionHost, error) {
 	return h, nil
 }
 
+func (h *sessionHost) setTTYOutput(fn func([]byte)) {
+	h.mu.Lock()
+	h.onTTY = fn
+	h.mu.Unlock()
+}
+
 // readLoop 是父进程侧的响应分发循环：按 jobID 把输出与退出码投给对应 job。
 func (h *sessionHost) readLoop() {
 	for {
@@ -217,6 +223,7 @@ func (h *sessionHost) readLoop() {
 		}
 		h.mu.Lock()
 		j := h.jobs[f.job]
+		onTTY := h.onTTY
 		h.mu.Unlock()
 		switch f.typ {
 		case frameStart:
@@ -249,8 +256,8 @@ func (h *sessionHost) readLoop() {
 		case frameTTY:
 			if len(f.payload) > 0 {
 				h.feedTTY(f.payload)
-				if h.onTTY != nil {
-					h.onTTY(f.payload)
+				if onTTY != nil {
+					onTTY(f.payload)
 				}
 			}
 

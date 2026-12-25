@@ -225,8 +225,8 @@ Windows 的 `-w`/`-r` 仍按 mode 位判（Go 在 Windows 上把只读属性映�
 
 | 平台 | 借出的终端 | 交互桥 | 前台外部命令能否拿本轮控制终端 |
 |---|---|---|---|
-| Linux | pty（`LendFull` 走 pty 泵） | 按键泵进虚拟 tty，输出实时上屏并进工具结果 | 能：外部命令由**独立会话宿主**承载，宿主是会话首进程、持有这台 pts，各命令只建自己的进程组 |
-| macOS | 同 Linux | 同上 | 同上（`make cross` 仅保证编译通过，未真机验证） |
+| Linux | pty（`LendFull` 走 pty 泵） | 按键泵进虚拟 tty，stdout/stderr/虚拟 tty 输出实时上屏并同时进工具结果 | 能：外部命令由**独立会话宿主**承载，宿主是会话首进程、持有这台 pts，各命令只建自己的进程组 |
+| macOS | 同 Linux | 无实时上屏（`liveVbashOutput=false`），虚拟 tty 输出走桥 pty，stdout/stderr 只进工具结果 | 同上（`make cross` 仅保证编译通过，未真机验证） |
 | Windows | `CONIN$` 直通 | 无 POSIX 式虚拟 tty，输出走结果管道 | 无 `/dev/tty` 概念 |
 
 关键语义（2026-11-10 改口径：会话只建立一次；2026-12-08 改：每个作业一个进程组）：

@@ -1,3 +1,17 @@
+## 2026-12-23 feat(shell): vbash interactive 在 Linux 上实时上屏 stdout/stderr
+
+**起因**：interactive 只把虚拟 tty 的输出（命令直接写 `/dev/tty`）经 `onTTY` 送上屏，命令的 stdout/stderr 只进工具结果——sudo/ssh/gpg 的提示句要么等工具结束才看得到，要么得由命令自己写 `/dev/tty`。
+
+**改法**：
+
+- `tools/shell/ttyoutput_linux.go`：`newVbashDisplay` 返回按流的显示工厂——构造期取得桥 pty slave 的 syscall conn 并确保 `O_NONBLOCK`（取不到即返回 nil 让调用方回退旧路径）；每个流各自持行尾状态（`lineEndings` 为真的 stdout/stderr 补 `\r` 模拟 ONLCR，虚拟 tty 的输出已整好 CRLF 原样透传），写入共享一把锁串行。显示尽力而为：`EAGAIN` 丢显示不丢捕获（`ctx` 取消即停），不阻塞工具收尾。
+- `tools/shell/vbash.go`：interactive 且 `liveVbashOutput`（仅 Linux）时 stdout/stderr 经 `mirrorOutput` 一边捕获一边上屏，`frameTTY` 经 `setTTYOutput` 写捕获并上屏；桥的 `capture` 改传 `io.Discard` 避免重复捕获。`newVbashDisplay` 失败或非 Linux 保留旧行为（非 Linux 无实时上屏）。
+- `tools/shell/sessionhost.go`：`setTTYOutput` 在锁内更新 `onTTY`、`readLoop` 取帧前快照（顺带修掉原先对 `h.onTTY` 的无锁读）。`tools/shell/ttyrelay.go` 移出 `mirrorOutput` 到 `vbash.go`。
+- 平台分片按白名单：`ttyoutput_linux.go`（`linux`）、`ttyoutput_other.go`（`darwin || windows`）、`ttyoutput_stub.go`（其余）；测试 `vbash_liveoutput_linux_test.go` 显式 `linux`。
+- 文档：`docs/shell-tool.md` §17/§17.1、`docs/vbash-capability.md` §3.6 按新口径改写（含显示尽力而为、按流 CR 状态、非 Linux 回退）。
+
+**验证**：`go build/vet`、`go test ./...`、`go test -race ./tools/shell/`、`make cross`；`TestVbashLiveOutputBeforeSecretInput`（密码不回显、重定向/管道/命令替换不上屏）、`TestVbashLiveOutputLineEndingPerStream`（同行 CR 延续与跨流独立）、`TestVbashLiveOutputSlowTerminalDoesNotBlockCapture`（慢终端丢显示不丢捕获）。
+
 ## 2026-12-22 fix(agent): 工具轮内 `AppendNotice` 延后到 tool 结果之后
 
 **起因**：模型在回合内调 `agent_custom set plan=on` 时，plan 键的 `Write` 直接 `AppendNotice`，事实行被插进 `assistant(tool_calls)` 与对应 `tool` 结果之间（`user` 夹在中间）。下一次请求原样外发，DeepSeek 官方 API 等严格上游报 400 `No tool output found for tool call call_…`。关闭 plan 的确认路径以及 `AfterTool` 钩子调 `AppendNotice` 同样会踩中。

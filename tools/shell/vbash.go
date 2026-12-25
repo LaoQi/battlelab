@@ -41,7 +41,8 @@ func (t *Tool) runVbash(ctx context.Context, command string, timeoutSec int, dir
 	// interactive 时把虚拟 tty 接到真实终端：命令写 /dev/tty 的提示实时上屏，
 	// 用户按键转发进虚拟 tty（sudo/ssh/gpg 因此可直接应答）。
 	// 非 interactive 时虚拟 tty 的输出只进工具结果，不上屏。
-	var ttyPump *ttyRelay
+	var outWriter, errWriter io.Writer = &stdout, &stderr
+	stopDisplay := func() {}
 	if !interactive {
 		// 终端锚点租约：内建命令的重定向（printf ... > /dev/tty）直接写 tanya
 		// 进程的真实终端，模式污染（autowrap off、光标隐藏、备用屏）必须在
@@ -55,16 +56,37 @@ func (t *Tool) runVbash(ctx context.Context, command string, timeoutSec int, dir
 		defer lease.Release()
 	}
 	if interactive {
-		if lease, err := t.console.LendFull(&exec.Cmd{}, &stdout); err == nil && lease != nil {
-			ttyPump = startTTYRelay(lease, host)
+		capture := io.Writer(&stdout)
+		if liveVbashOutput {
+			capture = io.Discard
+		}
+		if lease, err := t.console.LendFull(&exec.Cmd{}, capture); err == nil && lease != nil {
+			pump := startTTYRelay(lease, host)
 			defer func() {
-				ttyPump.stop()
+				stopDisplay()
+				pump.stop()
 				lease.Release()
 			}()
-			// 虚拟 tty 的输出（命令写 /dev/tty 的提示）实时上屏，同时也进工具结果。
-			host.onTTY = func(p []byte) {
-				if dev := lease.Stdin(); dev != nil {
-					_, _ = dev.Write(p)
+			if dev := pump.dev; dev != nil {
+				if liveVbashOutput {
+					ctx, stop := context.WithCancel(runCtx)
+					stopDisplay = stop
+					if factory := newVbashDisplay(ctx, dev); factory != nil {
+						outWriter = mirrorOutput{capture: &stdout, display: factory(true)}
+						errWriter = mirrorOutput{capture: &stderr, display: factory(true)}
+						ttyDisplay := factory(false)
+						host.setTTYOutput(func(p []byte) {
+							_, _ = stdout.Write(p)
+							ttyDisplay(p)
+						})
+					} else {
+						host.setTTYOutput(func(p []byte) {
+							_, _ = stdout.Write(p)
+							_, _ = dev.Write(p)
+						})
+					}
+				} else {
+					host.setTTYOutput(func(p []byte) { _, _ = dev.Write(p) })
 				}
 			}
 		}
@@ -75,8 +97,8 @@ func (t *Tool) runVbash(ctx context.Context, command string, timeoutSec int, dir
 		Home:            t.homeDir(),
 		Env:             t.environList(),
 		Arg0:            vbashArg0(t.profile),
-		Stdout:          &stdout,
-		Stderr:          &stderr,
+		Stdout:          outWriter,
+		Stderr:          errWriter,
 		Stdin:           &hostTTYReader{h: host, ctx: runCtx},
 		ShellName:       vbashShellName(t.profile),
 		CancelCmd:       platform.KillGroup,
@@ -96,6 +118,7 @@ func (t *Tool) runVbash(ctx context.Context, command string, timeoutSec int, dir
 		code, runErr = vbash.RunScript(runCtx, command, cfg)
 		return nil
 	}, runCtx.Done(), shellKillGrace)
+	stopDisplay()
 	stdout.finish()
 	stderr.finish()
 	res.Duration = time.Since(start)
@@ -116,6 +139,17 @@ func (t *Tool) runVbash(ctx context.Context, command string, timeoutSec int, dir
 	res.ExitCode = code
 	t.classifyVbashError(res, runErr)
 	return res
+}
+
+type mirrorOutput struct {
+	capture io.Writer
+	display func([]byte)
+}
+
+func (w mirrorOutput) Write(p []byte) (int, error) {
+	n, err := w.capture.Write(p)
+	w.display(p[:n])
+	return n, err
 }
 
 // hostTTYReader 把内建命令的 stdin 接到宿主的虚拟 tty。

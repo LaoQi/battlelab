@@ -225,7 +225,7 @@ client := NewClient(cfg, ToolDefs(tool.profile))   // 工具清单随 client 定
 | 判断入口 | `shell.IsBuiltin(name)` | 供调用方判断某个配置值是否指向内置解释器（大小写与首尾空白不敏感），如决定是否接线进程围栏 |
 | 宿主 shell | — | 与宿主实际装了什么无关：`pwsh`/`cmd` 宿主的 Windows 上写 `shell: vbash` 同样生效（跨平台归一正是目标），命令仍按 bash 写法；描述走 `describeVbash` |
 | 旁路执行 | `shell.Resolve("vbash")` + `Invocation.Run` | `Invocation` 增 `Builtin`：内置解释器时 `Argv` 为空、不查 `PATH`；`Run(ctx, script, RunOptions)` 按 `Builtin` 分派（解释器 / 真实 shell `argv + script`），真实 shell 的平台组杀与 `WaitDelay` 由库配置；`vbash` 保留解析与执行错误，正常执行但状态非零时返回实现 `ExitCode() int` 的错误 |
-| 行为 | `interactive: true` | 普通与 `interactive` 同一条执行路径：前台外部命令交**独立会话宿主**承载，后台走调用方本地启动路径（见 §17.1–17.2）；`interactive` 只影响呈现——借 `LendFull` 把虚拟 tty 经双向泵接到真实终端。宿主自举失败即报错；借不到终端时 `interactive` 退化为不接终端执行（输出只进工具结果），都不回落系统 shell |
+| 行为 | `interactive: true` | 普通与 `interactive` 同一条执行路径：前台外部命令交**独立会话宿主**承载，后台走调用方本地启动路径（见 §17.1–17.2）；`interactive` 只影响呈现——借 `LendFull` 把虚拟 tty 经双向泵接到真实终端（Linux 起 stdout/stderr 也实时上屏，见 §17.1）。宿主自举失败即报错；借不到终端时 `interactive` 退化为不接终端执行（输出只进工具结果），都不回落系统 shell |
 | 行为 | 失败语义 | 不支持的构造/语法错误**直接报错，不回落宿主 shell**（`docs/vbash-plan.md` D9） |
 | 行为 | 描述 | 开启时 `toolDesc()` 前置一句「命令由内置 bash 解释器执行（不支持的构造直接报错、不回落系统 shell）」**并列出不支持的构造**（`case`/`[[ ]]`/`(( ))`/数组/函数内改全局变量/`select`/`coproc`），给出替代写法——不列清单模型只能靠报错试错。清单以 `docs/vbash-capability.md` §3.2 为准，由 `MsgVbashDescFmt` + `MsgVbashUnsupported` 拼装，与本行同批更新：误列已支持的构造会让模型无谓回避（进程替换、`${V:off:len}`、算术 `n++` 与 `**`、`set -o pipefail` 曾被误列）；**清单按平台生成**——平台不支持的构造直接进清单（无命名管道的 Windows 追加 `MsgVbashUnsupportedWindows` = 进程替换），清单外不再另写平台说明 |
 
@@ -240,7 +240,8 @@ client := NewClient(cfg, ToolDefs(tool.profile))   // 工具清单随 client 定
 - 错误分流：`SyntaxError` 由解释器按 bash 文案写进 stderr（不再重复进 `Err`）；
   `ExitRequest` 是控制流信号；只有 `UnsupportedError` 与内部错误进 `Result.Err`
 - 内置解释器的普通与 interactive 调用都走 `runVbash`：前台外部命令经
-  `vbash.Config.Handler` 交会话宿主，后台命令走 §17.2；interactive 借 `LendFull` 接 `ttyRelay` 双向泵，非
+  `vbash.Config.Handler` 交会话宿主，后台命令走 §17.2；interactive 借 `LendFull` 接 `ttyRelay` 双向泵（Linux 起
+  stdout/stderr 实时上屏，见 §17.1「interactive 的呈现」），非
   interactive 借 `LendStdin` 只为终端锚点（归还时复位内建重定向写真实终端留下的模式污染；
   两种租约不得并用——console 的 lend 记账是状态位）。真实 shell 仍走 `runFull`，
   **借不到终端即报错**，都不回落
@@ -315,11 +316,18 @@ bash 自己不在组里）。此前每条命令各自建组、各自 `tcsetpgrp`
   宿主 `setsid` 后必须 `IgnoreTTOU`，否则自己做 `tcsetpgrp` 会被停住；`SIGTTIN` 则必须
   **恢复默认**——沿 exec 继承来的 `SIG_IGN` 会让后台组读终端立刻 `EIO` 而不是排队等前台
   （`signal.Reset` 清不掉继承来的 `SIG_IGN`，`DefaultTTIN` 走 `Notify`+`Stop` 实测有效）。
-- **interactive 的呈现**：`ttyRelay` 把真实终端按键泵进虚拟 tty、虚拟 tty 输出经 `onTTY` 上屏
-  并同时进工具结果；中间的桥 pty 被 `relayPipeMode` 设为哑管道（关 `ECHO`/`ECHONL`/`ICANON`/
+- **interactive 的呈现**：`ttyRelay` 把真实终端按键泵进虚拟 tty；输出上屏分两路——
+  虚拟 tty 的输出（`frameTTY`）经 `onTTY` 写捕获并上屏，解释器与外部的 stdout/stderr 经
+  `mirrorOutput` 写捕获并由 `newVbashDisplay` 直写桥 pty slave 上屏（Linux 起：`liveVbashOutput`）。
+  stdout/stderr 是管道，不经虚拟 tty 的 ONLCR，库侧按流各记一个行尾状态补 `\r`（`lineEndings`）；
+  虚拟 tty 的输出已由它的行规程整好 CRLF，原样透传。显示是**尽力而为**：设备必须是非阻塞
+  （构造期检查/设置，阻塞时返回 nil 回退旧路径），写满 `EAGAIN` 时丢显示不丢捕获、也不阻塞
+  工具收尾（`TestVbashLiveOutputSlowTerminalDoesNotBlockCapture`）；每流独立持锁串行写，
+  工具轮取消后不再上屏。中间的桥 pty 被 `relayPipeMode` 设为哑管道（关 `ECHO`/`ECHONL`/`ICANON`/
   `ISIG`/`OPOST`），回显与行编辑职责完全交给虚拟 tty——`sudo`/`ssh` 关掉的回显端到端生效，
   密码不上屏。relay 收尾必须能唤醒阻塞读（`os.File.Fd()` 会把 fd 切回阻塞模式的陷阱见
-  `ttyrelay_posix.go`）。
+  `ttyrelay_posix.go`）。非 Linux 无实时上屏（`liveVbashOutput=false`），仍是 `frameTTY` 经桥 pty 上屏、
+  stdout/stderr 只进工具结果。
 - **全屏程序不在支持范围**：虚拟 tty 的尺寸恒为 0×0（协议无 winsize 帧、无 SIGWINCH 转发），
   `top`/`vim` 这类全屏交互程序不获支持；行式应答（sudo/ssh/gpg/read）才是 interactive 的目标场景。
 
