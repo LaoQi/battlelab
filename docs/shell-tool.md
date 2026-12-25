@@ -322,7 +322,7 @@ bash 自己不在组里）。此前每条命令各自建组、各自 `tcsetpgrp`
   stdout/stderr 是管道，不经虚拟 tty 的 ONLCR，库侧按流各记一个行尾状态补 `\r`（`lineEndings`）；
   虚拟 tty 的输出已由它的行规程整好 CRLF，原样透传。显示是**尽力而为**：设备必须是非阻塞
   （构造期检查/设置，阻塞时返回 nil 回退旧路径），写满 `EAGAIN` 时丢显示不丢捕获、也不阻塞
-  工具收尾（`TestVbashLiveOutputSlowTerminalDoesNotBlockCapture`）；每流独立持锁串行写，
+  工具收尾（`TestVbashLiveOutputSlowTerminalDoesNotBlockCapture`）；写入共享一把锁串行，
   工具轮取消后不再上屏。中间的桥 pty 被 `relayPipeMode` 设为哑管道（关 `ECHO`/`ECHONL`/`ICANON`/
   `ISIG`/`OPOST`），回显与行编辑职责完全交给虚拟 tty——`sudo`/`ssh` 关掉的回显端到端生效，
   密码不上屏。relay 收尾必须能唤醒阻塞读（`os.File.Fd()` 会把 fd 切回阻塞模式的陷阱见
